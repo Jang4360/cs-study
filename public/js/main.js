@@ -4,7 +4,6 @@
 import { loadCatalog } from './content.js';
 import { startRouter } from './router.js';
 import { el, clear } from './ui/dom.js';
-import { closeTermPopover } from './ui/term-popover.js';
 import { closeSheet } from './ui/sheet.js';
 import { renderQuestHome } from './views/quest-home.js';
 import { renderIncidentView } from './views/incident.js';
@@ -78,7 +77,6 @@ async function bootstrap() {
 
   startRouter(async (route) => {
     const seq = ++renderSeq;
-    closeTermPopover();
     closeSheet();
     if (currentCleanup) {
       currentCleanup();
@@ -92,7 +90,7 @@ async function bootstrap() {
       let handle = null;
       if (route.name === 'quest-home') {
         handle = await renderQuestHome(mainEl, { catalog, route });
-      } else if (route.name === 'incident' || route.name === 'incident-result') {
+      } else if (route.name === 'incident') {
         handle = await renderIncidentView(mainEl, { catalog, route });
       } else if (route.name === 'learn-home') {
         handle = await renderLearnHome(mainEl, { catalog, route });

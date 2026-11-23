@@ -16,7 +16,7 @@ export async function renderLearnHome(container, { catalog }) {
   clear(container);
   const state = loadState();
   const scores = computeCompetency(
-    { learnDone: getLearnDoneIds(state), history: state.history },
+    { learnDone: getLearnDoneIds(state) },
     compMeta,
   );
 

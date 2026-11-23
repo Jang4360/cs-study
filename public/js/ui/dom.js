@@ -16,7 +16,10 @@ export function el(tag, attrs = null, ...children) {
       } else if (key.startsWith('on') && typeof val === 'function') {
         node.addEventListener(key.slice(2).toLowerCase(), val);
       } else if (key === 'style' && typeof val === 'object') {
-        Object.assign(node.style, val);
+        for (const [sk, sv] of Object.entries(val)) {
+          if (sk.startsWith('--')) node.style.setProperty(sk, String(sv));
+          else node.style[sk] = sv;
+        }
       } else if (val === true) {
         node.setAttribute(key, '');
         if (key in node) node[key] = true;
@@ -82,12 +85,6 @@ export function domainIconSvg(domainId, size = 20) {
   const body = paths[domainId] || '<circle cx="12" cy="12" r="8"/>';
   return svgFromMarkup(
     `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
-  );
-}
-
-export function lockIconSvg(size = 18) {
-  return svgFromMarkup(
-    `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`
   );
 }
 

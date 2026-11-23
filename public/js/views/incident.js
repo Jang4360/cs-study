@@ -1,897 +1,535 @@
 /**
- * Incident view (#/incident/:id and #/incident/:id/result).
- * Steps: briefing -> hypothesis -> investigate (board + notes panel) -> result.
- * Enforces <= 4 visible [data-panel] elements during investigate (2) and result (4).
+ * Experiential quest view (#/incident/:id) for content format "experience-v1".
+ * Flow: 상황 → 지표 읽기 → 흐름으로 원인 → 해결안 고르기 → 결과(시나리오 2개 × 선택지, 나란히 비교) → 정리.
+ * No verdicts, scores or hints: only a progress record (store.updateProgress).
+ * All incident text comes from the content JSON.
  */
 import { loadIncident, loadAllTopics } from '../content.js';
-import { loadState, saveState, createAttempt } from '../store.js';
-import { gradeCheckpoint, computeOutcome } from '../grading.js';
-import { navigate } from '../router.js';
-import { getBoardModule } from '../boards/registry.js';
+import { loadState, getProgress, updateProgress } from '../store.js';
 import { el, clear } from '../ui/dom.js';
-import { openTermPopover, closeTermPopover } from '../ui/term-popover.js';
+import { renderTimeseries, formatNumber } from '../exp/timeseries.js';
+import { mountSequence } from '../exp/sequence.js';
 
 const STEPS = [
-  { id: 'briefing', label: '브리핑' },
-  { id: 'hypothesis', label: '가설' },
-  { id: 'investigate', label: '조사' },
-  { id: 'result', label: '결과' },
+  { id: 'briefing', label: '상황' },
+  { id: 'metrics', label: '지표 읽기' },
+  { id: 'cause', label: '흐름으로 원인' },
+  { id: 'options', label: '해결안' },
+  { id: 'outcome', label: '결과 돌려 보기' },
 ];
 
-export async function renderIncidentView(container, { catalog, route }) {
-  const incidentId = route.params.id;
-  const [incident, allTopics] = await Promise.all([
-    loadIncident(incidentId),
-    loadAllTopics(),
-  ]);
+function prefersReducedMotion() {
+  return typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
-  if (!incident) {
+/** Count a numeric stat up from 0 (skipped when reduced motion is requested). */
+function countUp(node, target, suffix, timers) {
+  if (typeof target !== 'number' || prefersReducedMotion() || target === 0) {
+    node.textContent = `${formatNumber(target)}${suffix}`;
+    return;
+  }
+  const start = performance.now();
+  const dur = 700;
+  const tick = (now) => {
+    const p = Math.min(1, (now - start) / dur);
+    const eased = 1 - (1 - p) ** 3;
+    node.textContent = `${formatNumber(Math.round(target * eased))}${suffix}`;
+    if (p < 1) timers.push(requestAnimationFrame(tick));
+  };
+  node.textContent = `0${suffix}`;
+  timers.push(requestAnimationFrame(tick));
+}
+
+export async function renderIncidentView(container, { catalog, route }) {
+  const id = route.params.id;
+  const [inc, topics] = await Promise.all([loadIncident(id), loadAllTopics()]);
+
+  if (!inc || inc.format !== 'experience-v1') {
     clear(container);
-    container.appendChild(
-      el('div', { className: 'error-shell' },
-        el('h1', null, '사건을 찾을 수 없습니다'),
-        el('p', null, '아직 공개되지 않았거나 존재하지 않는 사건입니다.'),
-        el('a', { href: '#/', className: 'btn btn-quest-primary' }, '퀘스트 홈으로'),
-      )
-    );
+    container.appendChild(el('div', { className: 'error-shell' },
+      el('h1', null, '사건을 찾을 수 없습니다'),
+      el('a', { href: '#/', className: 'btn btn-quest-primary' }, '퀘스트 홈으로'),
+    ));
     return { destroy() {} };
   }
 
-  const topicMap = new Map(allTopics.map((t) => [t.id, t]));
-  const hypMap = new Map((incident.hypotheses || []).map((h) => [h.id, h]));
-  const lineMap = new Map();
-  for (const ev of incident.evidence || []) {
-    for (const ln of ev.lines || []) {
-      lineMap.set(ln.id, { ...ln, evidenceId: ev.id, evidenceTitle: ev.title });
-    }
+  const topicTitle = new Map(topics.map((t) => [t.id, t.title]));
+  const domainLabel = new Map((catalog.domains || []).map((d) => [d.id, d.label]));
+  const scenarioById = new Map(inc.scenarios.map((s) => [s.id, s]));
+  const optionById = new Map(inc.decision.options.map((o) => [o.id, o]));
+  const outcomeOf = (sid, oid) => inc.outcomes.find((o) => o.scenario === sid && o.option === oid);
+
+  let progress = getProgress(loadState(), id);
+  if (!progress.startedAt) progress = updateProgress(id, {});
+
+  let mounted = []; // sequence handles
+  let rafs = [];
+  let metricsTakeawayOpen = false;
+  let causeTakeawayOpen = false;
+  let wrapupOpen = Boolean(progress.finishedAt);
+
+  function cleanupMounted() {
+    for (const m of mounted) m.destroy();
+    mounted = [];
+    for (const r of rafs) cancelAnimationFrame(r);
+    rafs = [];
   }
 
-  const firstEventId = incident.board?.events?.[0]?.id || null;
-
-  let state = loadState();
-  if (route.name !== 'incident-result' && !state.attempts[incident.id]) {
-    state.attempts[incident.id] = createAttempt(firstEventId);
-    state = saveState(state);
+  function go(step, extra = {}) {
+    const stepChanged = step !== progress.step;
+    progress = updateProgress(id, { step, ...extra });
+    render({ scrollTop: stepChanged });
   }
 
-  let activeBoardHandle = null;
-  let pinNoticeMessage = '';
+  // ---------- shared pieces ----------
 
-  function cleanupBoard() {
-    if (activeBoardHandle) {
-      activeBoardHandle.destroy();
-      activeBoardHandle = null;
-    }
-  }
-
-  function getAttempt() {
-    return state.attempts[incident.id];
-  }
-
-  function persist() {
-    state = saveState(state);
-  }
-
-  function renderTopBar(currentStep) {
-    return el('div', { className: 'incident-topbar' },
-      el('div', { className: 'incident-topbar-main' },
-        el('a', { href: '#/', className: 'incident-back-link' }, '← 퀘스트'),
-        el('h1', { className: 'incident-topbar-title' }, incident.title),
-        el('span', { className: 'sim-badge', 'data-testid': 'sim-badge' }, '학습용 가상 자료'),
+  function topBar() {
+    const current = progress.step;
+    return el('header', { className: 'exp-topbar' },
+      el('div', { className: 'exp-topbar-main' },
+        el('a', { href: '#/', className: 'exp-back-link', 'data-testid': 'incident-back' }, '← 퀘스트'),
+        el('h1', { className: 'exp-title' }, inc.title),
+        inc.simulated ? el('span', { className: 'sim-badge', 'data-testid': 'sim-badge' }, '가상 사건') : null,
+        el('span', { className: `domain-chip domain-${inc.domains.primary}` }, domainLabel.get(inc.domains.primary) || inc.domains.primary),
       ),
-      el('div', { className: 'incident-topbar-sub' },
-        el('ol', { className: 'step-pills', 'aria-label': '사건 진행 단계' },
-          STEPS.map((st, idx) => {
-            const activeIdx = STEPS.findIndex((s) => s.id === currentStep);
-            const stateClass = idx < activeIdx ? 'is-done' : (idx === activeIdx ? 'is-active' : '');
-            return el('li', {
-              className: `step-pill ${stateClass}`,
-              'aria-current': idx === activeIdx ? 'step' : null,
-            }, `${idx + 1}. ${st.label}`);
-          }),
+      el('nav', { 'aria-label': '진행 단계' },
+        el('ol', { className: 'exp-steps' },
+          STEPS.map((s, i) => el('li', null,
+            el('button', {
+              type: 'button',
+              className: `exp-step-pill${s.id === current ? ' is-active' : ''}`,
+              'data-testid': `step-pill-${s.id}`,
+              'aria-current': s.id === current ? 'step' : null,
+              onClick: () => {
+                if (s.id === 'outcome' && !progress.option) {
+                  go('outcome', { option: inc.decision.options[0].id, scenario: progress.scenario || inc.scenarios[0].id });
+                } else {
+                  go(s.id);
+                }
+              },
+            }, el('span', { className: 'exp-step-num' }, String(i + 1)), s.label),
+          )),
         ),
-        currentStep === 'investigate' && incident.objective
-          ? el('p', { className: 'incident-objective-bar' },
-              el('strong', null, '목표: '),
-              incident.objective,
-            )
-          : null,
       ),
     );
   }
 
-  function renderBriefing(wrapper) {
-    const intake = incident.intake || {};
-    const panel = el('section', {
-      className: 'incident-panel briefing-panel',
-      'data-panel': '',
-      'data-testid': 'briefing-view',
-    },
-      el('p', { className: 'sim-notice-inline' }, incident.simulationNotice),
-      el('div', { className: 'briefing-grid' },
-        el('div', { className: 'briefing-col' },
-          el('h2', { className: 'panel-heading' }, '수신 메시지'),
-          el('div', { className: 'chat-list' },
-            (intake.messages || []).map((msg) => el('div', { className: 'chat-bubble' },
-              el('div', { className: 'chat-meta' },
-                el('strong', null, msg.from),
-                el('span', { className: 'muted-text' }, msg.time),
-              ),
-              el('p', { className: 'chat-text' }, msg.text),
-            )),
-          ),
-          intake.ticket
-            ? el('div', { className: 'ticket-box' },
-                el('div', { className: 'ticket-head' },
-                  el('span', { className: 'ticket-id' }, `티켓 #${intake.ticket.id}`),
-                  el('span', { className: 'muted-text' }, `접수: ${intake.ticket.reporter}`),
-                ),
-                el('dl', { className: 'ticket-fields' },
-                  (intake.ticket.fields || []).map((f) => el('div', { className: 'ticket-row' },
-                    el('dt', null, f.label),
-                    el('dd', null, f.value),
-                  )),
-                ),
+  function nextButton(label, testId, onClick) {
+    return el('div', { className: 'exp-next-row' },
+      el('button', { type: 'button', className: 'btn btn-quest-primary', 'data-testid': testId, onClick }, label),
+    );
+  }
+
+  function conceptLinks() {
+    const ids = inc.concepts || [];
+    if (!ids.length) return null;
+    return el('div', { className: 'exp-concepts', 'data-testid': 'concept-links' },
+      el('span', { className: 'exp-concepts-label' }, '관련 개념'),
+      ids.map((tid) => el('a', {
+        href: `#/learn/topic/${encodeURIComponent(tid)}?from=${encodeURIComponent(id)}`,
+        className: 'exp-concept-chip',
+        'data-testid': `concept-${tid}`,
+      }, topicTitle.get(tid) || tid)),
+    );
+  }
+
+  // ---------- step 1: briefing ----------
+
+  function renderBriefing() {
+    const b = inc.briefing;
+    const sys = b.system || {};
+    const nodes = sys.nodes || [];
+    const branchIdx = sys.branch ? nodes.findIndex((nd) => nd.id === sys.branch.from) : -1;
+
+    const chain = el('div', { className: 'sys-map', 'aria-label': '시스템 구성' },
+      el('ol', { className: 'sys-chain' },
+        nodes.map((nd, i) => el('li', { className: 'sys-node-wrap' },
+          el('span', { className: `sys-node${i === branchIdx ? ' has-branch' : ''}` }, nd.label),
+          i < nodes.length - 1 ? el('span', { className: 'sys-arrow', 'aria-hidden': 'true' }, '→') : null,
+          i === branchIdx
+            ? el('span', { className: 'sys-branch' },
+                el('span', { className: 'sys-branch-line', 'aria-hidden': 'true' }),
+                el('span', { className: 'sys-node is-branch' }, sys.branch.label),
+                sys.branch.note ? el('span', { className: 'sys-branch-note' }, sys.branch.note) : null,
               )
             : null,
-        ),
-        el('div', { className: 'briefing-col' },
-          el('div', { className: 'objective-callout' },
-            el('span', { className: 'callout-kicker' }, '이번 사건 목표'),
-            el('p', { className: 'objective-text' }, incident.objective),
-          ),
-          el('div', { className: 'criteria-box' },
-            el('h2', { className: 'panel-heading' }, '판정 기준'),
-            el('ul', { className: 'criteria-list' },
-              (incident.criteria || []).map((c) => el('li', null, c)),
-            ),
-          ),
-          incident.system
-            ? el('div', { className: 'system-box' },
-                el('h3', { className: 'sub-heading' }, '시스템 구성'),
-                el('pre', { className: 'system-diagram' }, incident.system.diagram),
-                el('ul', { className: 'system-notes' },
-                  (incident.system.notes || []).map((n) => el('li', null, n)),
-                ),
-              )
-            : null,
-        ),
+        )),
       ),
-      el('div', { className: 'panel-footer-actions' },
-        el('button', {
-          type: 'button',
-          className: 'btn btn-quest-primary btn-lg',
-          'data-testid': 'start-investigation',
-          onClick: () => {
-            getAttempt().step = 'hypothesis';
-            persist();
-            render();
-          },
-        }, '조사 시작하기 →'),
-      ),
+      (sys.notes || []).length ? el('ul', { className: 'sys-notes' }, sys.notes.map((t) => el('li', null, t))) : null,
     );
-    wrapper.appendChild(panel);
+
+    return el('section', { className: 'exp-step-view', 'data-testid': 'briefing-view' },
+      el('div', { className: 'exp-card exp-brief-card', 'data-panel': '' },
+        el('p', { className: 'exp-kicker' }, b.from),
+        el('blockquote', { className: 'exp-message' }, b.message),
+        el('dl', { className: 'exp-facts' },
+          (b.facts || []).map((f) => [el('dt', null, f.label), el('dd', null, f.value)]),
+        ),
+      ),
+      el('div', { className: 'exp-card', 'data-panel': '' },
+        el('h2', { className: 'exp-card-title' }, '시스템'),
+        chain,
+      ),
+      nextButton('지표 보러 가기 →', 'go-metrics', () => go('metrics')),
+    );
   }
 
-  function renderHypothesis(wrapper) {
-    let selected = getAttempt().initialHypothesis;
+  // ---------- step 2: metrics ----------
 
-    const submitBtn = el('button', {
-      type: 'button',
-      className: 'btn btn-quest-primary btn-lg',
-      'data-testid': 'hypothesis-submit',
-      disabled: !selected,
-      onClick: () => {
-        if (!selected) return;
-        const att = getAttempt();
-        att.initialHypothesis = selected;
-        att.step = 'investigate';
-        persist();
-        render();
-      },
-    }, '가설 기록하고 보드 열기 →');
-
-    const optionLabels = (incident.hypotheses || []).map((h) => {
-      const radio = el('input', {
-        type: 'radio',
-        name: 'initial-hypothesis',
-        value: h.id,
-        checked: selected === h.id,
-        onChange: () => {
-          selected = h.id;
-          const att = getAttempt();
-          att.initialHypothesis = h.id;
-          persist();
-          submitBtn.disabled = false;
-          for (const lbl of optionLabels) {
-            lbl.classList.toggle('is-selected', lbl.dataset.hypId === selected);
-          }
-        },
-      });
-      return el('label', {
-        className: `hyp-option${selected === h.id ? ' is-selected' : ''}`,
-        'data-testid': `hypothesis-option-${h.id}`,
-        'data-hyp-id': h.id,
-      },
-        radio,
-        el('span', { className: 'hyp-code' }, h.id),
-        el('span', { className: 'hyp-text' }, h.text),
-      );
-    });
-
-    const panel = el('section', {
-      className: 'incident-panel hypothesis-panel',
+  function renderMetrics() {
+    const m = inc.metrics;
+    const cards = m.items.map((item) => el('article', {
+      className: 'exp-card metric-card',
       'data-panel': '',
+      'data-testid': `metric-${item.id}`,
     },
-      el('h2', { className: 'panel-heading' }, '첫 가설 세우기'),
-      el('p', { className: 'hypothesis-note' }, '브리핑만 보고 가장 그럴듯한 상태를 하나 골라 주세요. 채점하지 않습니다. 조사 뒤 결과 화면에서 처음 생각과 비교합니다.'),
-      el('fieldset', { className: 'hyp-fieldset' },
-        el('legend', { className: 'sr-only' }, '초기 가설 선택'),
-        ...optionLabels,
+      el('div', { className: 'metric-head' },
+        el('span', { className: `metric-group${item.group === m.items[0].group ? '' : ' is-alt'}` }, item.group),
+        el('h3', { className: 'metric-title' }, item.label),
       ),
-      el('div', { className: 'panel-footer-actions' }, submitBtn),
-    );
-    wrapper.appendChild(panel);
-  }
-
-  function renderInvestigate(wrapper) {
-    const attempt = getAttempt();
-    const cpId = attempt.checkpoint === 'cp2' ? 'cp2' : 'cp1';
-    const cp = (incident.checkpoints || []).find((c) => c.id === cpId) || incident.checkpoints[0];
-    const maxSel = cp.evidenceQuestion?.maxSelections ?? Infinity;
-
-    const boardType = incident.board?.type || 'sources';
-    const boardPanel = el('section', {
-      className: 'board-panel',
-      'data-panel': '',
-      'data-testid': 'board',
-      'data-board-type': boardType,
-      'aria-label': catalog.boards?.[boardType] || '조사 보드',
-    });
-
-    const notesPanel = el('aside', {
-      className: 'notes-panel',
-      'data-panel': '',
-      'data-testid': 'notes-panel',
-      'aria-label': '조사 노트 및 판정',
-    });
-
-    const mobileCountEl = el('strong', { 'data-testid': 'mobile-cp-bar-count' }, '0');
-    const mobileBar = el('div', { className: 'mobile-cp-bar', 'data-testid': 'mobile-cp-bar' },
-      el('div', { className: 'mobile-cp-bar-info' },
-        el('span', { className: 'mobile-cp-bar-stage' }, cp.id === 'cp1' ? '체크포인트 1' : '체크포인트 2'),
-        el('span', { className: 'mobile-cp-bar-sel' }, '핀한 근거 ', mobileCountEl, '줄'),
+      renderTimeseries(item.chart, { testId: `metric-chart-${item.id}` }),
+      el('dl', { className: 'metric-guide' },
+        el('dt', null, '이 지표가 뜻하는 것'), el('dd', null, item.meaning),
+        el('dt', null, '정상 범위'), el('dd', null, item.normal),
+        el('dt', null, '벗어나면 의심할 것'), el('dd', null, item.ifAbnormal),
       ),
-      el('button', {
-        type: 'button',
-        className: 'btn btn-quest-primary mobile-cp-bar-btn',
-        'data-testid': 'mobile-cp-bar-go',
-        onClick: () => {
-          notesPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          const textarea = notesPanel.querySelector('[data-testid="rationale-input"]');
-          if (textarea) textarea.focus();
-        },
-      }, '판정 작성 →'),
+      el('details', { className: 'metric-reading', 'data-testid': `metric-reading-${item.id}` },
+        el('summary', null, '오늘은 어떻게 읽히나'),
+        el('p', null, item.reading),
+      ),
+    ));
+
+    const takeawayBox = () => el('div', { className: 'exp-takeaway', 'data-testid': 'metrics-takeaway', tabindex: '-1' },
+      el('h3', null, '정리'),
+      m.takeaway.map((t) => el('p', null, t)),
     );
-
-    const grid = el('div', { className: 'investigate-grid' }, boardPanel, notesPanel);
-    wrapper.append(grid, mobileBar);
-
-    function isPinned(lineId) {
-      const activeCp = getAttempt().checkpoint === 'cp2' ? 'cp2' : 'cp1';
-      return (getAttempt().selections[activeCp] || []).includes(lineId);
-    }
-
-    function onTogglePin(lineId) {
-      const att = getAttempt();
-      const activeCp = att.checkpoint === 'cp2' ? 'cp2' : 'cp1';
-      const activeCpObj = (incident.checkpoints || []).find((c) => c.id === activeCp);
-      const limit = activeCpObj?.evidenceQuestion?.maxSelections ?? Infinity;
-      const list = att.selections[activeCp] || [];
-      const idx = list.indexOf(lineId);
-
-      if (idx >= 0) {
-        list.splice(idx, 1);
-        pinNoticeMessage = '';
-      } else {
-        if (list.length >= limit) {
-          pinNoticeMessage = `최대 ${limit}줄까지만 선택할 수 있습니다. 기존 줄을 해제한 뒤 선택해 주세요.`;
-          syncNotesDynamic();
-          return;
-        }
-        list.push(lineId);
-        pinNoticeMessage = '';
-      }
-
-      att.selections[activeCp] = list;
-      persist();
-      activeBoardHandle?.update(getAttempt());
-      renderNotes();
-    }
-
-    function onEventView(evId) {
-      const att = getAttempt();
-      if (!att.viewedEvents.includes(evId)) {
-        att.viewedEvents.push(evId);
-        persist();
-      }
-    }
-
-    function onBoardChange(nextBoardState) {
-      const att = getAttempt();
-      att.board = nextBoardState;
-      persist();
-    }
-
-    function onOpenTerm(card, anchorEl) {
-      const att = getAttempt();
-      if (!att.viewedTerms.includes(card.id)) {
-        att.viewedTerms.push(card.id);
-        persist();
-      }
-      openTermPopover({ card, incidentId: incident.id, anchorEl });
-    }
-
-    const boardMod = getBoardModule(boardType);
-    activeBoardHandle = boardMod.mountBoard(boardPanel, {
-      incident,
-      attempt,
-      onTogglePin,
-      isPinned,
-      onEventView,
-      onBoardChange,
-      onOpenTerm,
-    });
-
-    // Refs inside notesPanel for in-place updates (preserving textarea focus)
-    let submitBtnRef = null;
-    let charCountRef = null;
-    let submitHintRef = null;
-    let pinNoticeRef = null;
-
-    function getValidationState(att, cpObj) {
-      const sel = att.selections[cpObj.id] || [];
-      const draft = (att.drafts[cpObj.id] || '').trim();
-      const missing = [];
-      if (cpObj.stateQuestion && !att.cp2Choices.state) missing.push('원인/상태 선택');
-      if (sel.length < 1) missing.push('증거 줄 1개 이상 핀');
-      if (cpObj.evidenceQuestion?.maxSelections && sel.length > cpObj.evidenceQuestion.maxSelections) {
-        missing.push(`증거 줄 최대 ${cpObj.evidenceQuestion.maxSelections}개`);
-      }
-      if (cpObj.replyQuestion && !att.cp2Choices.reply) missing.push('조치/회신 선택');
-      if (draft.length < 10) missing.push('근거 10자 이상 작성');
-      if (draft.length > 200) missing.push('근거 200자 이하 작성');
-      return { ready: missing.length === 0, missing, draftLen: draft.length };
-    }
-
-    function syncNotesDynamic() {
-      const att = getAttempt();
-      const activeCp = att.checkpoint === 'cp2' ? 'cp2' : 'cp1';
-      const cpObj = (incident.checkpoints || []).find((c) => c.id === activeCp) || incident.checkpoints[0];
-      const sel = att.selections[cpObj.id] || [];
-      mobileCountEl.textContent = String(sel.length);
-
-      const v = getValidationState(att, cpObj);
-      if (submitBtnRef) submitBtnRef.disabled = !v.ready;
-      if (charCountRef) {
-        charCountRef.textContent = `${(att.drafts[cpObj.id] || '').length} / 200자 (공백 제외 ${v.draftLen}자 · 최소 10자)`;
-      }
-      if (submitHintRef) {
-        submitHintRef.textContent = v.ready ? '제출할 수 있습니다.' : `필요 항목: ${v.missing.join(', ')}`;
-      }
-      if (pinNoticeRef) {
-        pinNoticeRef.textContent = pinNoticeMessage;
-        pinNoticeRef.hidden = !pinNoticeMessage;
-      }
-    }
-
-    function renderNotes() {
-      clear(notesPanel);
-      const att = getAttempt();
-      const activeCp = att.checkpoint === 'cp2' ? 'cp2' : 'cp1';
-      const cpObj = (incident.checkpoints || []).find((c) => c.id === activeCp) || incident.checkpoints[0];
-      const sel = att.selections[cpObj.id] || [];
-      const draftVal = att.drafts[cpObj.id] || '';
-      const lastRes = att.lastResult[cpObj.id];
-      const initialHyp = hypMap.get(att.initialHypothesis);
-
-      // Update mobile bar checkpoint label
-      const stageSpan = mobileBar.querySelector('.mobile-cp-bar-stage');
-      if (stageSpan) stageSpan.textContent = cpObj.id === 'cp1' ? '체크포인트 1' : '체크포인트 2';
-
-      // Initial hypothesis compact box
-      const hypReminder = initialHyp
-        ? el('div', { className: 'notes-hyp-reminder' },
-            el('span', { className: 'notes-kicker' }, '나의 첫 가설'),
-            el('p', { className: 'notes-hyp-text' }, `${initialHyp.id}. ${initialHyp.text}`),
-          )
-        : null;
-
-      // CP2 stateQuestion radios
-      let stateQuestionEl = null;
-      if (cpObj.stateQuestion) {
-        const sq = cpObj.stateQuestion;
-        stateQuestionEl = el('fieldset', { className: 'cp-fieldset' },
-          el('legend', { className: 'cp-legend' }, sq.prompt),
-          el('div', { className: 'cp-radio-list' },
-            (sq.options || []).map((optId) => {
-              const h = hypMap.get(optId);
-              return el('label', { className: 'cp-radio-label' },
-                el('input', {
-                  type: 'radio',
-                  name: 'cp2-final-state',
-                  value: optId,
-                  checked: att.cp2Choices.state === optId,
-                  'data-testid': `final-state-${optId}`,
-                  onChange: () => {
-                    const cur = getAttempt();
-                    cur.cp2Choices.state = optId;
-                    persist();
-                    syncNotesDynamic();
-                  },
-                }),
-                el('span', null, h ? h.text : optId),
-              );
-            }),
-          ),
-        );
-      }
-
-      // Selected evidence chips
-      pinNoticeRef = el('p', {
-        className: 'pin-limit-notice',
-        role: 'status',
-        'aria-live': 'polite',
-        hidden: !pinNoticeMessage,
-      }, pinNoticeMessage);
-
-      const evidenceSection = el('div', { className: 'cp-evidence-box' },
-        el('div', { className: 'cp-evidence-head' },
-          el('span', { className: 'cp-legend' }, cpObj.evidenceQuestion ? cpObj.evidenceQuestion.prompt : '핀한 근거 줄'),
-          el('span', { className: 'cp-sel-badge' },
-            cpObj.evidenceQuestion?.maxSelections
-              ? `${sel.length} / ${cpObj.evidenceQuestion.maxSelections}줄`
-              : `${sel.length}줄`
-          ),
-        ),
-        sel.length > 0
-          ? el('ul', { className: 'selected-line-list' },
-              sel.map((lid) => {
-                const info = lineMap.get(lid);
-                return el('li', {
-                  className: 'selected-chip',
-                  'data-testid': `selected-line-${lid}`,
-                },
-                  el('span', { className: 'selected-chip-id' }, lid),
-                  el('span', { className: 'selected-chip-text' }, info ? info.text : lid),
-                  el('button', {
-                    type: 'button',
-                    className: 'selected-chip-remove',
-                    'aria-label': `${lid} 핀 해제`,
-                    onClick: () => onTogglePin(lid),
-                  }, '×'),
-                );
-              }),
-            )
-          : el('p', { className: 'muted-text small-text' },
-              boardType === 'terminal'
-                ? '터미널 출력에서 증거 줄을 눌러 핀하세요.'
-                : '보드의 이벤트 상세나 원본 자료 탭에서 증거 줄을 눌러 핀하세요.'
-            ),
-        pinNoticeRef,
-      );
-
-      // CP2 replyQuestion radios
-      let replyQuestionEl = null;
-      if (cpObj.replyQuestion) {
-        const rq = cpObj.replyQuestion;
-        replyQuestionEl = el('fieldset', { className: 'cp-fieldset' },
-          el('legend', { className: 'cp-legend' }, rq.prompt),
-          el('div', { className: 'cp-radio-list' },
-            (rq.options || []).map((opt) => el('label', { className: 'cp-radio-label' },
-              el('input', {
-                type: 'radio',
-                name: 'cp2-final-reply',
-                value: opt.id,
-                checked: att.cp2Choices.reply === opt.id,
-                'data-testid': `final-reply-${opt.id}`,
-                onChange: () => {
-                  const cur = getAttempt();
-                  cur.cp2Choices.reply = opt.id;
-                  persist();
-                  syncNotesDynamic();
-                },
-              }),
-              el('span', null, opt.text),
-            )),
-          ),
-        );
-      }
-
-      // Rationale input
-      charCountRef = el('span', { className: 'char-count' }, '');
-      const rationaleInput = el('textarea', {
-        id: 'rationale-input',
-        className: 'rationale-textarea',
-        'data-testid': 'rationale-input',
-        maxlength: '200',
-        rows: '3',
-        placeholder: '증거를 바탕으로 10자 이상 적어 주세요.',
-        value: draftVal,
-        onInput: (e) => {
-          const cur = getAttempt();
-          cur.drafts[cpObj.id] = e.target.value;
-          persist();
-          syncNotesDynamic();
-        },
-      });
-
-      const rationaleField = el('div', { className: 'cp-field' },
-        el('label', { for: 'rationale-input', className: 'cp-legend' }, cpObj.rationalePrompt),
-        rationaleInput,
-        el('div', { className: 'cp-field-foot' }, charCountRef),
-      );
-
-      submitHintRef = el('p', { className: 'submit-hint' }, '');
-      submitBtnRef = el('button', {
-        type: 'button',
-        className: 'btn btn-quest-primary cp-submit-btn',
-        'data-testid': 'cp-submit',
-        onClick: () => {
-          const cur = getAttempt();
-          const submission = {
-            selected: [...(cur.selections[cpObj.id] || [])],
-            rationale: cur.drafts[cpObj.id] || '',
-            state: cur.cp2Choices.state,
-            reply: cur.cp2Choices.reply,
-          };
-          const res = gradeCheckpoint(cpObj, submission);
-          cur.submissions[cpObj.id].push({
-            at: new Date().toISOString(),
-            ...submission,
-            pass: res.pass,
-          });
-          cur.lastResult[cpObj.id] = res;
-          pinNoticeMessage = '';
-
-          if (res.pass && cpObj.id === 'cp2') {
-            const finalFirstTryPass = cur.submissions.cp2.length === 1;
-            const outcome = computeOutcome({ finalFirstTryPass, hintLevel: cur.hintLevel });
-            const finishedAt = new Date().toISOString();
-            cur.outcome = outcome;
-            cur.finishedAt = finishedAt;
-            cur.step = 'result';
-            state.history.push({
-              incidentId: incident.id,
-              outcome,
-              finishedAt,
-              hintLevel: cur.hintLevel,
-              initialHypothesis: cur.initialHypothesis,
-              finalRationale: submission.rationale.trim(),
-            });
-            persist();
-            navigate(`#/incident/${encodeURIComponent(incident.id)}/result`);
-            return;
-          }
-
-          persist();
-          renderNotes();
-        },
-      }, cpObj.id === 'cp1' ? '체크포인트 1 제출' : '최종 판단 제출');
-
-      // Feedback area
-      let resultBox = null;
-      if (lastRes) {
-        const suggestTopicObj = lastRes.suggestTopic ? topicMap.get(lastRes.suggestTopic) : null;
-        resultBox = el('div', {
-          className: `cp-result is-${lastRes.pass ? 'pass' : 'fail'}`,
-          'data-testid': 'cp-result',
-          'data-result': lastRes.pass ? 'pass' : 'fail',
-          role: 'status',
-          'aria-live': 'polite',
-        },
-          el('strong', { className: 'cp-result-badge' }, lastRes.pass ? '통과했습니다' : '다시 확인해 보세요'),
-          el('div', { className: 'cp-feedback', 'data-testid': 'cp-feedback' },
-            lastRes.pass
-              ? el('p', null, cpObj.passFeedback)
-              : el('ul', { className: 'cp-feedback-list' },
-                  (lastRes.feedback || []).map((msg) => el('li', null, msg)),
-                ),
-          ),
-          !lastRes.pass && lastRes.suggestTopic
-            ? el('a', {
-                href: `#/learn/topic/${encodeURIComponent(lastRes.suggestTopic)}?from=${encodeURIComponent(incident.id)}`,
-                className: 'concept-suggest-link',
-                'data-testid': `concept-suggest-${lastRes.suggestTopic}`,
-              }, `개념 보기: ${suggestTopicObj ? suggestTopicObj.title : lastRes.suggestTopic} →`)
-            : null,
-          lastRes.pass && cpObj.id === 'cp1'
-            ? el('button', {
-                type: 'button',
-                className: 'btn btn-quest-primary cp-continue-btn',
-                'data-testid': 'cp-continue',
-                onClick: () => {
-                  const cur = getAttempt();
-                  cur.checkpoint = 'cp2';
-                  pinNoticeMessage = '';
-                  persist();
-                  activeBoardHandle?.update(getAttempt());
-                  renderNotes();
-                },
-              }, '최종 판단으로 이동 →')
-            : null,
-        );
-      }
-
-      const cpSection = el('section', {
-        className: 'checkpoint-panel',
-        'data-testid': 'checkpoint-panel',
-        'data-checkpoint': cpObj.id,
-      },
-        el('div', { className: 'cp-header' },
-          el('span', { className: 'cp-step-tag' }, cpObj.id === 'cp1' ? '체크포인트 1 / 2' : '체크포인트 2 / 2'),
-          el('h2', { className: 'cp-title' }, cpObj.title),
-        ),
-        el('p', { className: 'cp-prompt' }, cpObj.prompt),
-        stateQuestionEl,
-        evidenceSection,
-        replyQuestionEl,
-        rationaleField,
-        submitHintRef,
-        submitBtnRef,
-        resultBox,
-      );
-
-      // Hints area
-      const hints = incident.hints || [];
-      const revealedHints = hints.slice(0, att.hintLevel);
-      const allHintsRevealed = att.hintLevel >= hints.length;
-
-      const hintSection = el('section', { className: 'hints-section', 'aria-label': '힌트' },
-        el('div', { className: 'hints-head' },
-          el('h3', { className: 'sub-heading' }, '힌트'),
+    // Swap in place (no full re-render) so opened <details> and charts stay as they are.
+    const takeaway = metricsTakeawayOpen
+      ? takeawayBox()
+      : el('div', { className: 'exp-next-row is-left' },
           el('button', {
             type: 'button',
-            className: 'btn btn-quest-secondary btn-sm',
-            'data-testid': 'hint-button',
-            disabled: allHintsRevealed,
-            onClick: () => {
-              const cur = getAttempt();
-              if (cur.hintLevel < hints.length) {
-                cur.hintLevel += 1;
-                persist();
-                renderNotes();
-              }
+            className: 'btn btn-quest-secondary',
+            'data-testid': 'metrics-takeaway-toggle',
+            onClick: (ev) => {
+              metricsTakeawayOpen = true;
+              const box = takeawayBox();
+              ev.currentTarget.parentElement.replaceWith(box);
+              box.focus();
             },
-          }, allHintsRevealed ? '힌트 모두 확인함' : `힌트 보기 (${att.hintLevel}/${hints.length})`),
-        ),
-        el('p', { className: 'hint-note', 'data-testid': 'hint-note' }, "힌트를 보면 '도움받아 해결'로 기록됩니다."),
-        revealedHints.length > 0
-          ? el('ol', { className: 'hint-list' },
-              revealedHints.map((h) => el('li', {
-                className: 'hint-item',
-                'data-testid': `hint-level-${h.level}`,
-              },
-                el('span', { className: 'hint-kind' }, `단계 ${h.level} · ${h.kind}`),
-                el('p', null, h.text),
-              )),
-            )
-          : null,
-      );
+          }, `지표 ${m.items.length}개를 다 봤다면: 정리 보기`),
+        );
 
-      notesPanel.append(hypReminder, cpSection, hintSection);
-      syncNotesDynamic();
-    }
-
-    renderNotes();
+    return el('section', { className: 'exp-step-view', 'data-testid': 'metrics-view' },
+      el('div', { className: 'exp-intro' },
+        el('h2', { className: 'exp-step-title' }, '지표 읽기'),
+        el('p', null, m.intro),
+        el('p', { className: 'exp-muted' }, m.window),
+      ),
+      el('div', { className: 'metric-grid' }, cards),
+      takeaway,
+      nextButton('흐름으로 원인 확인 →', 'go-cause', () => go('cause')),
+    );
   }
 
-  function renderResult(wrapper) {
-    const attempt = state.attempts[incident.id] || null;
-    const lastHist = [...state.history].reverse().find((h) => h.incidentId === incident.id);
-    const outcome = attempt?.outcome || lastHist?.outcome || 'assisted';
-    const cp2 = (incident.checkpoints || []).find((c) => c.id === 'cp2');
-    const initHypId = attempt?.initialHypothesis || lastHist?.initialHypothesis;
-    const initHyp = hypMap.get(initHypId);
-    const answerHyp = hypMap.get(cp2?.stateQuestion?.answer);
-    const myRationale = (attempt?.submissions?.cp2?.slice(-1)[0]?.rationale || attempt?.drafts?.cp2 || lastHist?.finalRationale || '').trim();
-    const cp2Notes = attempt?.lastResult?.cp2?.notes || [];
-    const resolution = incident.resolution || {};
+  // ---------- step 3: cause ----------
 
-    // Panel 1: Outcome + hypothesis compare
-    const panel1 = el('section', { className: 'incident-panel result-panel-outcome', 'data-panel': '' },
-      el('div', {
-        className: `result-outcome-banner is-${outcome}`,
-        'data-testid': 'result-outcome',
-        'data-outcome': outcome,
-      },
-        el('span', { className: 'result-outcome-kicker' }, '사건 판정 완료'),
-        el('h2', { className: 'result-outcome-title' }, outcome === 'independent' ? '독립 해결' : '도움받아 해결'),
-        el('p', { className: 'result-outcome-sub' },
-          outcome === 'independent'
-            ? '힌트 없이 첫 최종 판단에서 정확한 결론에 도달했습니다.'
-            : '힌트 또는 재시도를 거쳐 정확한 결론에 도달했습니다.'
-        ),
+  function renderCause() {
+    const c = inc.cause;
+    const takeawayBox = el('div', { className: 'exp-takeaway-slot' });
+    const showTakeaway = () => {
+      causeTakeawayOpen = true;
+      clear(takeawayBox);
+      takeawayBox.appendChild(el('div', { className: 'exp-takeaway', 'data-testid': 'cause-takeaway' },
+        el('h3', null, '무슨 일이 있었나'),
+        c.takeaway.map((t) => el('p', null, t)),
+      ));
+    };
+    const seq = mountSequence(c.sequence, {
+      testId: 'cause-seq',
+      autoplay: !causeTakeawayOpen,
+      onEnd: showTakeaway,
+    });
+    mounted.push(seq);
+    if (causeTakeawayOpen) showTakeaway();
+
+    return el('section', { className: 'exp-step-view', 'data-testid': 'cause-view' },
+      el('div', { className: 'exp-intro' },
+        el('h2', { className: 'exp-step-title' }, '흐름으로 원인 확인'),
+        el('p', null, c.intro),
       ),
-      el('div', { className: 'hypothesis-compare', 'data-testid': 'result-hypothesis-compare' },
-        el('div', { className: 'compare-card' },
-          el('span', { className: 'compare-label' }, '조사 전 첫 가설'),
-          el('p', { className: 'compare-val' }, initHyp ? `${initHyp.id}. ${initHyp.text}` : '기록 없음'),
-        ),
-        el('div', { className: 'compare-card is-confirmed' },
-          el('span', { className: 'compare-label' }, '증거로 확인된 실제 상태'),
-          el('p', { className: 'compare-val' }, answerHyp ? `${answerHyp.id}. ${answerHyp.text}` : ''),
-        ),
-      ),
+      el('div', { className: 'exp-card exp-seq-card', 'data-panel': '' }, seq.element),
+      takeawayBox,
+      conceptLinks(),
+      nextButton('해결안 고르기 →', 'go-options', () => go('options')),
     );
+  }
 
-    // Panel 2: Pass feedback + notes + model vs my rationale
-    const panel2 = el('section', { className: 'incident-panel result-panel-rationale', 'data-panel': '' },
-      el('h2', { className: 'panel-heading' }, '사건 정리와 근거 비교'),
-      cp2?.passFeedback ? el('p', { className: 'result-pass-feedback' }, cp2.passFeedback) : null,
-      cp2Notes.length > 0
-        ? el('ul', { className: 'result-notes-list' },
-            cp2Notes.map((n) => el('li', null, n)),
-          )
-        : null,
-      el('div', { className: 'rationale-compare-grid' },
-        el('div', { className: 'rationale-box', 'data-testid': 'my-rationale' },
-          el('h3', { className: 'sub-heading' }, '내가 적은 근거'),
-          el('p', null, myRationale || '작성된 근거가 없습니다.'),
-        ),
-        el('div', { className: 'rationale-box is-model', 'data-testid': 'model-rationale' },
-          el('h3', { className: 'sub-heading' }, '모범 근거'),
-          el('p', null, resolution.modelRationale || ''),
-        ),
+  // ---------- step 4: options ----------
+
+  function renderOptions() {
+    const d = inc.decision;
+    return el('section', { className: 'exp-step-view', 'data-testid': 'options-view' },
+      el('div', { className: 'exp-intro' },
+        el('h2', { className: 'exp-step-title' }, '해결안 고르기'),
+        el('p', null, d.question),
       ),
-    );
-
-    // Panel 3: Self check
-    const panel3 = el('section', { className: 'incident-panel result-panel-selfcheck', 'data-panel': '' },
-      el('h2', { className: 'panel-heading' }, '서술 근거 자기 점검'),
-      el('p', { className: 'muted-text' }, '내가 적은 근거에 아래 핵심 요소가 들어갔는지 스스로 확인해 보세요.'),
-      el('div', { className: 'selfcheck-list' },
-        (resolution.selfCheck || []).map((sc) => el('label', { className: 'selfcheck-item' },
-          el('input', {
-            type: 'checkbox',
-            checked: Boolean(attempt?.selfCheck?.[sc.id]),
-            'data-testid': `selfcheck-${sc.id}`,
-            onChange: (e) => {
-              if (!state.attempts[incident.id]) {
-                state.attempts[incident.id] = createAttempt(firstEventId);
-                state.attempts[incident.id].step = 'result';
-                if (lastHist) {
-                  state.attempts[incident.id].outcome = lastHist.outcome;
-                  state.attempts[incident.id].initialHypothesis = lastHist.initialHypothesis;
-                }
-              }
-              state.attempts[incident.id].selfCheck[sc.id] = e.target.checked;
-              persist();
-            },
-          }),
-          el('span', null, sc.text),
+      el('div', { className: 'option-grid' },
+        d.options.map((o, i) => el('button', {
+          type: 'button',
+          className: 'exp-card option-card',
+          'data-panel': '',
+          'data-testid': `option-${o.id}`,
+          onClick: () => go('outcome', { option: o.id, scenario: progress.scenario || inc.scenarios[0].id }),
+        },
+          el('span', { className: 'option-num', 'aria-hidden': 'true' }, String(i + 1)),
+          el('span', { className: 'option-label' }, o.label),
+          el('span', { className: 'option-summary' }, o.summary),
+          el('span', { className: 'option-who' }, `바꾸는 쪽: ${o.whoChanges}`),
+          el('span', { className: 'option-go' }, '이걸로 돌려 보기 →'),
         )),
       ),
     );
+  }
 
-    // Panel 4: Remedies + next incident + navigation actions
-    const panel4 = el('section', { className: 'incident-panel result-panel-next', 'data-panel': '' },
-      el('h2', { className: 'panel-heading' }, '재발 방지 대책 비교'),
-      el('div', { className: 'table-wrap' },
-        el('table', { className: 'remedies-table', 'data-testid': 'remedies-table' },
-          el('thead', null,
-            el('tr', null,
-              el('th', { scope: 'col' }, '조치'),
-              el('th', { scope: 'col' }, '효과'),
-              el('th', { scope: 'col' }, '고려할 점 / 부작용'),
-            ),
-          ),
-          el('tbody', null,
-            (resolution.remedies || []).map((r) => el('tr', null,
-              el('td', null, el('strong', null, r.action)),
-              el('td', null, r.effect),
-              el('td', null, r.sideEffect),
-            )),
-          ),
+  // ---------- step 5: outcome ----------
+
+  function statTiles(outcome, testPrefix) {
+    return el('div', { className: 'stat-row' },
+      outcome.stats.map((st, i) => {
+        const suffix = st.unit ? st.unit : '';
+        const valueNode = el('span', { className: 'stat-value' });
+        if (typeof st.value === 'number') countUp(valueNode, st.value, suffix, rafs);
+        else valueNode.textContent = st.value;
+        return el('div', {
+          className: `stat-tile tone-${st.tone || 'neutral'}`,
+          'data-testid': `${testPrefix}-stat-${i}`,
+          'data-value': String(st.value),
+        },
+          el('span', { className: 'stat-label' }, inc.statLabels[i]),
+          valueNode,
+          st.note ? el('span', { className: 'stat-note' }, st.note) : null,
+        );
+      }),
+    );
+  }
+
+  function conditionsList(scn, compact = false) {
+    return el('dl', { className: `scn-conditions${compact ? ' is-compact' : ''}` },
+      scn.conditions.map((c) => [el('dt', null, c.label), el('dd', null, c.value)]),
+    );
+  }
+
+  function singleOutcome(outcome) {
+    const seq = mountSequence(outcome.sequence, { testId: 'outcome-seq', autoplay: true });
+    mounted.push(seq);
+    return el('div', {
+      className: 'outcome-body',
+      'data-testid': 'outcome-panel',
+      'data-scenario': outcome.scenario,
+      'data-option': outcome.option,
+    },
+      el('p', { className: 'outcome-headline', 'data-testid': 'outcome-headline' }, outcome.headline),
+      statTiles(outcome, 'outcome'),
+      el('div', { className: 'outcome-visuals' },
+        renderTimeseries(outcome.chart, { testId: 'outcome-chart' }),
+        el('div', { className: 'outcome-seq-wrap' },
+          el('h3', { className: 'outcome-sub' }, '이 선택에서 흐름이 어떻게 바뀌나'),
+          seq.element,
         ),
       ),
-      // References / provenance
-      (() => {
-        const refs = Array.isArray(incident.references) ? incident.references : [];
-        return el('div', { className: 'result-references', 'data-testid': 'result-references' },
-          refs.length > 0
-            ? [
-                el('h3', { className: 'sub-heading' }, '참고한 공개 사례'),
-                el('ul', { className: 'result-ref-list' },
-                  refs.map((ref) => el('li', null,
-                    el('a', {
-                      href: ref.url,
-                      target: '_blank',
-                      rel: 'noopener',
-                      className: 'result-ref-link',
-                    }, ref.publisher ? `${ref.title} (${ref.publisher})` : ref.title),
-                  )),
-                ),
-                el('p', { className: 'result-ref-note' }, '이 사건은 공개 사례를 바탕으로 회사·수치·시스템을 바꾼 가상 사건입니다.'),
-              ]
-            : [
-                el('h3', { className: 'sub-heading' }, '사건 출처'),
-                el('p', { className: 'result-ref-note' }, incident.referenceNote || '이 사건은 공개 사례를 바탕으로 회사·수치·시스템을 바꾼 가상 사건입니다.'),
-              ],
+      el('div', { className: 'tradeoff-grid' },
+        el('div', { className: 'tradeoff-col is-gain', 'data-testid': 'outcome-gains' },
+          el('h3', null, '얻는 것'),
+          el('ul', null, outcome.gains.map((g) => el('li', null, g))),
+        ),
+        el('div', { className: 'tradeoff-col is-cost', 'data-testid': 'outcome-costs' },
+          el('h3', null, '내주는 것'),
+          el('ul', null, outcome.costs.map((c) => el('li', null, c))),
+        ),
+      ),
+      el('p', { className: 'outcome-fits', 'data-testid': 'outcome-fits' },
+        el('strong', null, '이런 상황에 맞다 · '), outcome.fitsWhen,
+      ),
+    );
+  }
+
+  function compareOutcome(optionId) {
+    return el('div', { className: 'compare-grid', 'data-testid': 'compare-panel', 'data-option': optionId },
+      inc.scenarios.map((scn) => {
+        const oc = outcomeOf(scn.id, optionId);
+        return el('div', {
+          className: 'compare-col',
+          'data-testid': `compare-col-${scn.id}`,
+        },
+          el('h3', { className: 'compare-title' }, `시나리오 ${scn.id} · ${scn.label}`),
+          conditionsList(scn, true),
+          el('p', { className: 'outcome-headline' }, oc.headline),
+          statTiles(oc, `compare-${scn.id}`),
+          renderTimeseries(oc.chart, { testId: `compare-chart-${scn.id}` }),
+          el('p', { className: 'outcome-fits' }, el('strong', null, '이런 상황에 맞다 · '), oc.fitsWhen),
         );
-      })(),
-      incident.next
-        ? el('div', { className: 'next-incident-card', 'data-testid': 'next-incident' },
-            el('div', { className: 'next-incident-head' },
-              el('span', { className: 'next-kicker' }, '다음 사건 예고'),
-              el('span', { className: 'prep-pill' }, '준비 중'),
-            ),
-            el('h3', { className: 'next-incident-title' }, incident.next.title),
-            el('p', { className: 'next-incident-teaser' }, incident.next.teaser),
-          )
-        : null,
-      el('div', { className: 'result-footer-actions' },
+      }),
+    );
+  }
+
+  function exploredMap() {
+    const explored = new Set(progress.explored);
+    const total = inc.scenarios.length * inc.decision.options.length;
+    return el('div', { className: 'exp-card explored-card', 'data-panel': '', 'data-testid': 'explored-map' },
+      el('div', { className: 'explored-head' },
+        el('h3', { className: 'exp-card-title' }, '돌려 본 갈래'),
+        el('span', { className: 'explored-count', 'data-testid': 'explored-count' }, `${explored.size} / ${total}`),
+      ),
+      el('div', { className: 'explored-scroll' },
+        el('table', { className: 'explored-table' },
+          el('thead', null, el('tr', null,
+            el('th', { scope: 'col' }, ''),
+            inc.decision.options.map((o) => el('th', { scope: 'col' }, o.label)),
+          )),
+          el('tbody', null, inc.scenarios.map((scn) => el('tr', null,
+            el('th', { scope: 'row' }, `시나리오 ${scn.id}`),
+            inc.decision.options.map((o) => {
+              const key = `${scn.id}|${o.id}`;
+              const seen = explored.has(key);
+              const active = !progress.compare && progress.scenario === scn.id && progress.option === o.id;
+              return el('td', null,
+                el('button', {
+                  type: 'button',
+                  className: `explored-cell${seen ? ' is-seen' : ''}${active ? ' is-active' : ''}`,
+                  'data-testid': `explored-cell-${scn.id}-${o.id}`,
+                  'data-explored': String(seen),
+                  onClick: () => go('outcome', { scenario: scn.id, option: o.id, compare: false, explore: key }),
+                }, seen ? outcomeOf(scn.id, o.id).short : '아직 안 봄'),
+              );
+            }),
+          ))),
+        ),
+      ),
+    );
+  }
+
+  function wrapup() {
+    const w = inc.wrapup;
+    if (!wrapupOpen) {
+      return el('div', { className: 'exp-next-row' },
         el('button', {
           type: 'button',
           className: 'btn btn-quest-primary',
-          'data-testid': 'go-home',
-          onClick: () => navigate('#/'),
-        }, '퀘스트 홈으로'),
-        el('button', {
-          type: 'button',
-          className: 'btn btn-quest-secondary',
-          'data-testid': 'replay',
-          onClick: () => {
-            state.attempts[incident.id] = createAttempt(firstEventId);
-            persist();
-            navigate(`#/incident/${encodeURIComponent(incident.id)}`);
+          'data-testid': 'finish-btn',
+          onClick: (ev) => {
+            wrapupOpen = true;
+            progress = updateProgress(id, { finishedAt: progress.finishedAt || new Date().toISOString() });
+            // Replace only this row so the outcome animations above are not restarted.
+            const card = wrapup();
+            ev.currentTarget.parentElement.replaceWith(card);
+            card.focus();
+            card.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
           },
-        }, '이 사건 다시 풀기'),
+        }, '정리하고 마치기'),
+      );
+    }
+    return el('div', { className: 'exp-card wrapup-card', 'data-panel': '', 'data-testid': 'wrapup', tabindex: '-1' },
+      el('h3', { className: 'exp-card-title' }, '정리'),
+      el('p', { className: 'exp-muted' }, '점수나 정답은 없습니다. 아래 질문에 스스로 말로 답해 보세요.'),
+      el('ol', { className: 'wrapup-prompts' }, w.prompts.map((p) => el('li', null, p))),
+      el('ul', { className: 'wrapup-notes' }, w.notes.map((t) => el('li', null, t))),
+      conceptLinks(),
+      el('p', { className: 'exp-muted', 'data-testid': 'finished-note' },
+        progress.finishedAt ? `진행 기록: ${new Date(progress.finishedAt).toLocaleString('ko-KR')}에 마침` : ''),
+    );
+  }
+
+  function renderOutcome() {
+    const scenarioId = scenarioById.has(progress.scenario) ? progress.scenario : inc.scenarios[0].id;
+    const optionId = optionById.has(progress.option) ? progress.option : inc.decision.options[0].id;
+    const scn = scenarioById.get(scenarioId);
+    const compare = progress.compare;
+
+    // record what is on screen
+    const keys = compare ? inc.scenarios.map((s) => `${s.id}|${optionId}`) : [`${scenarioId}|${optionId}`];
+    for (const k of keys) {
+      if (!progress.explored.includes(k)) progress = updateProgress(id, { explore: k });
+    }
+
+    const controls = el('div', { className: 'exp-card outcome-controls', 'data-panel': '' },
+      el('div', { className: 'ctrl-row' },
+        el('span', { className: 'ctrl-label', id: 'scn-label' }, '상황'),
+        el('div', { className: 'seg', role: 'group', 'aria-labelledby': 'scn-label' },
+          inc.scenarios.map((s) => el('button', {
+            type: 'button',
+            className: `seg-btn${!compare && s.id === scenarioId ? ' is-active' : ''}`,
+            'data-testid': `scenario-tab-${s.id}`,
+            'aria-pressed': String(!compare && s.id === scenarioId),
+            onClick: () => go('outcome', { scenario: s.id, compare: false }),
+          }, el('strong', null, `시나리오 ${s.id}`), el('span', null, s.label))),
+          el('button', {
+            type: 'button',
+            className: `seg-btn seg-compare${compare ? ' is-active' : ''}`,
+            'data-testid': 'compare-toggle',
+            'aria-pressed': String(compare),
+            onClick: () => go('outcome', { compare: !compare }),
+          }, el('strong', null, '나란히 비교'), el('span', null, '같은 선택지, 두 상황')),
+        ),
+      ),
+      compare ? null : conditionsList(scn),
+      el('div', { className: 'ctrl-row' },
+        el('span', { className: 'ctrl-label', id: 'opt-label' }, '선택지'),
+        el('div', { className: 'opt-tabs', role: 'group', 'aria-labelledby': 'opt-label' },
+          inc.decision.options.map((o) => el('button', {
+            type: 'button',
+            className: `opt-tab${o.id === optionId ? ' is-active' : ''}`,
+            'data-testid': `option-tab-${o.id}`,
+            'aria-pressed': String(o.id === optionId),
+            onClick: () => go('outcome', { option: o.id }),
+          }, o.label)),
+        ),
       ),
     );
 
-    const view = el('div', { className: 'result-view', 'data-testid': 'result-view' },
-      panel1,
-      panel2,
-      panel3,
-      panel4,
+    const panel = el('div', { className: 'exp-card outcome-card', 'data-panel': '' },
+      el('h2', { className: 'exp-step-title' },
+        compare
+          ? `${optionById.get(optionId).label} · ${inc.scenarios.map((x) => `시나리오 ${x.id}`).join('와 ')} 나란히`
+          : `${optionById.get(optionId).label} · 시나리오 ${scenarioId}`,
+      ),
+      compare ? compareOutcome(optionId) : singleOutcome(outcomeOf(scenarioId, optionId)),
     );
-    wrapper.appendChild(view);
+
+    return el('section', { className: 'exp-step-view', 'data-testid': 'outcome-view', 'data-compare': String(compare) },
+      controls,
+      panel,
+      exploredMap(),
+      wrapup(),
+    );
   }
 
-  function render() {
-    cleanupBoard();
-    closeTermPopover();
+  // ---------- render ----------
+
+  function render({ scrollTop = false } = {}) {
+    cleanupMounted();
     clear(container);
-
-    const isResultRoute = route.name === 'incident-result';
-    if (!isResultRoute && !state.attempts[incident.id]) {
-      state.attempts[incident.id] = createAttempt(firstEventId);
-      persist();
-    }
-    const attempt = state.attempts[incident.id];
-    const currentStep = isResultRoute ? 'result' : attempt.step;
-
-    const wrapper = el('div', { className: 'incident-shell' }, renderTopBar(currentStep));
-    container.appendChild(wrapper);
-
-    if (currentStep === 'result') {
-      renderResult(wrapper);
-    } else if (currentStep === 'briefing') {
-      renderBriefing(wrapper);
-    } else if (currentStep === 'hypothesis') {
-      renderHypothesis(wrapper);
-    } else {
-      renderInvestigate(wrapper);
-    }
+    const views = {
+      briefing: renderBriefing,
+      metrics: renderMetrics,
+      cause: renderCause,
+      options: renderOptions,
+      outcome: renderOutcome,
+    };
+    const body = (views[progress.step] || renderBriefing)();
+    container.appendChild(el('div', {
+      className: 'exp-shell',
+      'data-testid': 'incident-view',
+      'data-step': progress.step,
+    }, topBar(), body));
+    if (scrollTop) window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   render();
-
   return {
     destroy() {
-      cleanupBoard();
-      closeTermPopover();
+      cleanupMounted();
     },
   };
 }

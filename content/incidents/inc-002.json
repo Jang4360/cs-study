@@ -1,0 +1,1898 @@
+{
+  "id": "inc-002",
+  "format": "experience-v1",
+  "title": "두 번 지급된 포인트",
+  "summary": "서버 알람은 조용한데 포인트가 두 번 들어갔다. 지표에서 이상을 찾고, 해결안 네 가지를 두 상황에서 돌려 본다.",
+  "simulated": true,
+  "domains": {
+    "primary": "db",
+    "secondary": [
+      "infra",
+      "network"
+    ]
+  },
+  "concepts": [
+    "infra-retry-idempotency",
+    "db-commit",
+    "net-timeout",
+    "infra-sync-call"
+  ],
+  "briefing": {
+    "from": "팀장 · 2026-11-24(화) 15:20",
+    "message": "고객센터에 '포인트가 두 번 들어왔다'는 문의가 3건 들어왔어요. 모두 제휴사 A를 거친 지급이래요. 서버 알람은 하나도 안 울렸는데, 무슨 일인지 보고 다시 안 생기게 할 방법을 정해 주세요.",
+    "facts": [
+      {
+        "label": "문의",
+        "value": "포인트 중복 적립 3건, 모두 제휴사 A 경유, 14:10~14:50 사이 지급"
+      },
+      {
+        "label": "알람",
+        "value": "없음 (응답 시간 p99 알람 기준 5초, 5xx 비율 알람 기준 1%)"
+      },
+      {
+        "label": "제휴사 A 연동",
+        "value": "요청마다 거래번호(ptx)를 보낸다. 3초 안에 응답을 못 받으면 실패로 보고, 5초 뒤 같은 요청을 한 번 다시 보낸다."
+      }
+    ],
+    "system": {
+      "nodes": [
+        {
+          "id": "partner",
+          "label": "제휴사 A"
+        },
+        {
+          "id": "gw",
+          "label": "API 게이트웨이"
+        },
+        {
+          "id": "server",
+          "label": "포인트 서버"
+        },
+        {
+          "id": "db",
+          "label": "DB"
+        }
+      ],
+      "branch": {
+        "from": "server",
+        "label": "알림 서비스",
+        "note": "동기 호출"
+      },
+      "notes": [
+        "포인트 서버는 지급을 DB에 커밋한 뒤 알림 서비스를 동기로 호출하고, 그다음에 응답한다.",
+        "지급은 point_grant 테이블에 한 행으로 쌓인다. 행마다 제휴사 거래번호(partner_tx_id)가 들어간다."
+      ]
+    }
+  },
+  "metrics": {
+    "intro": "대시보드에서 지표 네 개를 골라 어제 같은 시각과 겹쳐 본다. 답을 고르는 단계가 아니다. 지표마다 무엇을 뜻하고, 평소엔 어떻고, 벗어나면 무엇을 의심하는지 읽어 본다.",
+    "window": "2026-11-24 14:00~15:00, 10분 단위 (가로축은 구간 시작 시각)",
+    "items": [
+      {
+        "id": "p99",
+        "group": "서버 지표",
+        "label": "포인트 지급 API 응답 시간 p99",
+        "chart": {
+          "unit": "ms",
+          "xLabels": [
+            "14:00",
+            "14:10",
+            "14:20",
+            "14:30",
+            "14:40",
+            "14:50"
+          ],
+          "yMin": 0,
+          "yMax": 5500,
+          "series": [
+            {
+              "label": "어제 같은 시각",
+              "role": "baseline",
+              "values": [
+                780,
+                810,
+                790,
+                820,
+                800,
+                790
+              ]
+            },
+            {
+              "label": "오늘",
+              "role": "current",
+              "values": [
+                800,
+                2900,
+                3600,
+                3800,
+                3400,
+                820
+              ]
+            }
+          ],
+          "thresholds": [
+            {
+              "value": 3000,
+              "label": "제휴사 A 타임아웃 3초"
+            },
+            {
+              "value": 5000,
+              "label": "우리 알람 기준 5초"
+            }
+          ]
+        },
+        "meaning": "가장 느린 1% 요청이 걸린 시간. 평균은 느린 소수를 가리기 때문에 꼬리(p99)를 본다.",
+        "normal": "평소 0.8초 안팎. 호출하는 쪽의 타임아웃(여기서는 3초)보다 충분히 낮아야 한다.",
+        "ifAbnormal": "p99가 상대의 타임아웃을 넘으면, 그 꼬리 요청은 상대 쪽에서 '실패'로 끝난다. 우리 쪽에서는 처리가 끝났더라도 그렇다. 어느 구간(DB, 외부 호출)이 느려졌는지 찾는다.",
+        "reading": "14:20~14:50 구간이 3초 선을 넘었다. 14:10 구간도 3초 바로 아래(2.9초)라 1%가 안 되는 요청은 이미 3초를 넘었을 수 있다. 하지만 알람 기준 5초에는 못 미쳐 알람은 울리지 않았다."
+      },
+      {
+        "id": "error-rate",
+        "group": "서버 지표",
+        "label": "포인트 서버 5xx 응답 비율 (전체 API)",
+        "chart": {
+          "unit": "%",
+          "xLabels": [
+            "14:00",
+            "14:10",
+            "14:20",
+            "14:30",
+            "14:40",
+            "14:50"
+          ],
+          "yMin": 0,
+          "yMax": 1.2,
+          "series": [
+            {
+              "label": "어제 같은 시각",
+              "role": "baseline",
+              "values": [
+                0.1,
+                0.08,
+                0.12,
+                0.1,
+                0.09,
+                0.11
+              ]
+            },
+            {
+              "label": "오늘",
+              "role": "current",
+              "values": [
+                0.11,
+                0.09,
+                0.1,
+                0.12,
+                0.1,
+                0.09
+              ]
+            }
+          ],
+          "thresholds": [
+            {
+              "value": 1,
+              "label": "알람 기준 1%"
+            }
+          ]
+        },
+        "meaning": "포인트 서버의 모든 API(지급, 잔액 조회, 내역 조회 등)에서 오류(5xx)로 응답한 요청의 비율. 서버 대시보드의 기본 지표다.",
+        "normal": "0.1% 안팎.",
+        "ifAbnormal": "오르면 서버 안의 실패(예외, 의존 서비스 오류)를 의심한다. 단, 클라이언트가 먼저 연결을 끊은 요청(게이트웨이 499)은 5xx가 아니라서 여기에 잡히지 않는다.",
+        "reading": "어제와 같다. 이 비율은 주로 조회 API에서 나온 것이고, 지급 API만 따로 보면 오늘 5xx는 0건이다. 서버는 지급 요청을 모두 '성공'으로 끝냈다."
+      },
+      {
+        "id": "retries",
+        "group": "업무 지표",
+        "label": "제휴사 A 재시도 수",
+        "chart": {
+          "unit": "건",
+          "xLabels": [
+            "14:00",
+            "14:10",
+            "14:20",
+            "14:30",
+            "14:40",
+            "14:50"
+          ],
+          "yMin": 0,
+          "yMax": 80,
+          "series": [
+            {
+              "label": "어제 같은 시각",
+              "role": "baseline",
+              "values": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "label": "오늘",
+              "role": "current",
+              "values": [
+                0,
+                14,
+                46,
+                52,
+                31,
+                0
+              ]
+            }
+          ],
+          "thresholds": []
+        },
+        "meaning": "같은 거래번호로 두 번째 이상 들어온 요청 수(게이트웨이 로그 기준, 첫 요청이 들어온 구간에 센다). 제휴사가 '응답을 못 받았다'고 판단했다는 신호다.",
+        "normal": "0에 가깝다.",
+        "ifAbnormal": "상대 쪽 타임아웃이 늘었다는 뜻이다. 재시도된 거래의 첫 요청이 실제로 처리됐는지 확인해야 한다.",
+        "reading": "p99가 3초 근처로 올라간 14:10부터 늘어 14:50 구간에 0으로 돌아왔다. 40분 동안 143건."
+      },
+      {
+        "id": "grants-vs-unique",
+        "group": "업무 지표",
+        "label": "지급 건수와 고유 거래번호 수",
+        "chart": {
+          "unit": "건",
+          "xLabels": [
+            "14:00",
+            "14:10",
+            "14:20",
+            "14:30",
+            "14:40",
+            "14:50"
+          ],
+          "yMin": 1940,
+          "yMax": 2100,
+          "series": [
+            {
+              "label": "어제 지급 건수 (= 어제 고유 거래번호 수)",
+              "role": "baseline",
+              "values": [
+                1980,
+                2010,
+                1995,
+                2020,
+                1990,
+                2005
+              ]
+            },
+            {
+              "label": "오늘 지급 건수",
+              "role": "current",
+              "values": [
+                2010,
+                2004,
+                2076,
+                2052,
+                2046,
+                1985
+              ]
+            },
+            {
+              "label": "오늘 고유 거래번호 수",
+              "role": "alt",
+              "values": [
+                2010,
+                1990,
+                2030,
+                2000,
+                2015,
+                1985
+              ]
+            }
+          ],
+          "thresholds": []
+        },
+        "meaning": "실제로 쌓인 지급 행 수(= DB 커밋 수)와, 제휴사가 보낸 서로 다른 거래의 수.",
+        "normal": "두 값이 같다. 거래 하나에 지급 하나.",
+        "ifAbnormal": "지급이 더 많으면 같은 거래가 두 번 이상 처리된 것이다. 어느 계층에서도 중복을 막지 못했다는 뜻이다.",
+        "reading": "14:10~14:50 동안 지급이 고유 거래번호보다 14, 46, 52, 31건 많다. 합 143건, 재시도 수와 정확히 같다."
+      }
+    ],
+    "takeaway": [
+      "서버 지표(p99, 5xx)는 알람 기준 안에 있었다. 이상은 '지급 건수 > 고유 거래번호 수'라는 업무 지표에서만 또렷하게 보인다. 인프라 대시보드가 조용해도 돈이 새는 장애가 있다.",
+      "p99가 상대의 타임아웃 근처에 있으면, 우리 쪽의 '성공'이 상대에게는 '실패'일 수 있다. 알람 기준은 우리 사정으로 정한 숫자일 뿐이다."
+    ]
+  },
+  "cause": {
+    "intro": "재시도된 거래 하나(PTX-20261124-7731, 5,000P)를 요청 흐름으로 따라간다. 재생을 누르면 순서대로 펼쳐진다.",
+    "sequence": {
+      "t0": "14:23:05.000",
+      "lanes": [
+        {
+          "id": "partner",
+          "label": "제휴사 A"
+        },
+        {
+          "id": "gw",
+          "label": "게이트웨이"
+        },
+        {
+          "id": "server",
+          "label": "포인트 서버"
+        },
+        {
+          "id": "db",
+          "label": "DB"
+        },
+        {
+          "id": "notify",
+          "label": "알림 서비스"
+        }
+      ],
+      "steps": [
+        {
+          "t": 0,
+          "from": "partner",
+          "to": "gw",
+          "kind": "request",
+          "label": "POST /v1/points/grant ptx=…7731 (1차)"
+        },
+        {
+          "t": 12,
+          "from": "gw",
+          "to": "server",
+          "kind": "request",
+          "label": "요청 전달"
+        },
+        {
+          "t": 25,
+          "from": "server",
+          "to": "db",
+          "kind": "request",
+          "label": "INSERT point_grant (ptx=…7731)"
+        },
+        {
+          "t": 270,
+          "from": "db",
+          "to": "server",
+          "kind": "commit",
+          "label": "커밋 완료 · G-50211"
+        },
+        {
+          "t": 275,
+          "from": "server",
+          "to": "notify",
+          "kind": "request",
+          "label": "알림 요청 (동기 호출)"
+        },
+        {
+          "t": 3000,
+          "from": "partner",
+          "to": "partner",
+          "kind": "timeout",
+          "label": "3초 안에 응답 없음 → 실패로 판단, 연결 끊음 (게이트웨이 기록 499)"
+        },
+        {
+          "t": 4310,
+          "from": "notify",
+          "to": "server",
+          "kind": "response",
+          "label": "알림 응답 (4.0초 걸림)"
+        },
+        {
+          "t": 4315,
+          "from": "server",
+          "to": "gw",
+          "kind": "error",
+          "label": "200 OK를 보내지만 받을 연결이 이미 없음"
+        },
+        {
+          "t": 8000,
+          "from": "partner",
+          "to": "gw",
+          "kind": "request",
+          "label": "같은 ptx로 재시도 (실패 판단 5초 뒤)"
+        },
+        {
+          "t": 8012,
+          "from": "gw",
+          "to": "server",
+          "kind": "request",
+          "label": "요청 전달"
+        },
+        {
+          "t": 8025,
+          "from": "server",
+          "to": "db",
+          "kind": "request",
+          "label": "INSERT point_grant (ptx=…7731) — 이미 처리했는지 묻는 장치 없음"
+        },
+        {
+          "t": 8268,
+          "from": "db",
+          "to": "server",
+          "kind": "commit",
+          "label": "커밋 완료 · G-50238 ← 같은 거래의 두 번째 지급"
+        },
+        {
+          "t": 8272,
+          "from": "server",
+          "to": "notify",
+          "kind": "request",
+          "label": "알림 요청"
+        },
+        {
+          "t": 8610,
+          "from": "notify",
+          "to": "server",
+          "kind": "response",
+          "label": "알림 응답 (0.34초)"
+        },
+        {
+          "t": 8615,
+          "from": "server",
+          "to": "gw",
+          "kind": "response",
+          "label": "200 OK"
+        },
+        {
+          "t": 8620,
+          "from": "gw",
+          "to": "partner",
+          "kind": "response",
+          "label": "200 OK — 제휴사 기록: 재시도로 1회 성공"
+        }
+      ]
+    },
+    "takeaway": [
+      "첫 요청은 커밋까지 끝났지만, 알림 서비스가 느려 응답이 3초를 넘겼다. 제휴사는 실패로 보고 같은 거래를 다시 보냈다.",
+      "서버도 DB도 '이 거래번호는 이미 처리했다'를 확인하지 않아 두 번째 지급이 그대로 커밋됐다. 제휴사 기록은 1건, 우리 DB는 2건.",
+      "갈림길: 재시도를 막을까, 재시도를 안전하게 만들까."
+    ]
+  },
+  "decision": {
+    "question": "다시 안 생기게 하려면 무엇을 바꿀까? 정답은 없다. 하나를 골라 결과를 보고, 다른 선택지와 다른 상황으로 다시 돌려 본다.",
+    "options": [
+      {
+        "id": "idem-key",
+        "label": "멱등키",
+        "summary": "제휴사가 요청마다 Idempotency-Key 헤더를 보내고, 서버는 키별로 첫 처리 결과를 저장한다. 같은 키가 다시 오면 처리하지 않고 저장된 응답을 그대로 돌려준다.",
+        "whoChanges": "제휴사(헤더 추가) + 우리(키 저장소)"
+      },
+      {
+        "id": "retry-off",
+        "label": "재시도 끄기",
+        "summary": "제휴사 클라이언트의 자동 재시도를 끈다. 타임아웃은 '실패'로 남고, 처리됐는지는 사람이 확인한다.",
+        "whoChanges": "제휴사(설정 변경)"
+      },
+      {
+        "id": "unique",
+        "label": "DB 유니크 제약",
+        "summary": "point_grant.partner_tx_id에 UNIQUE 제약을 건다. 같은 거래번호의 두 번째 INSERT는 DB가 거부하고, 서버는 409 DUPLICATE_TRANSACTION으로 응답한다.",
+        "whoChanges": "우리(스키마 변경, 기존 중복 행 정리 후)"
+      },
+      {
+        "id": "reconcile",
+        "label": "사후 대사(정산)",
+        "summary": "지급 경로는 그대로 두고, 매일 03:00 배치가 제휴사 정산 파일과 우리 지급 내역을 거래번호로 맞춰 본다. 중복 지급분은 그날 회수한다.",
+        "whoChanges": "우리(배치 작성)"
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "A",
+      "label": "평소 날 · 제휴사 협조 가능",
+      "conditions": [
+        {
+          "label": "트래픽",
+          "value": "평소 (10분에 약 2,000건)"
+        },
+        {
+          "label": "제휴사 A",
+          "value": "협조 가능. 설정 변경은 1일, 코드 변경(헤더 추가, 응답 코드 해석)은 이번 주 배포로 3일"
+        },
+        {
+          "label": "가정",
+          "value": "조치가 반영된 뒤, 오늘과 같은 알림 지연이 40분 동안 다시 일어난다. 타임아웃은 오늘과 같은 143건."
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "label": "연말 이벤트 · 제휴사 변경 불가",
+      "conditions": [
+        {
+          "label": "트래픽",
+          "value": "이벤트로 10배 (10분에 약 20,000건)"
+        },
+        {
+          "label": "제휴사 A",
+          "value": "연말 배포 동결로 3주 동안 아무것도 바꿀 수 없음"
+        },
+        {
+          "label": "가정",
+          "value": "다음 주 이벤트 중 같은 알림 지연이 40분 일어난다. 부하가 커서 타임아웃 비율이 최대 4.5%까지 올라 2,400건. 그 전에 반영되지 않은 조치는 효과가 없다."
+        }
+      ]
+    }
+  ],
+  "statLabels": [
+    "중복 지급",
+    "제휴사 쪽 '실패'",
+    "사람이 바로잡을 건",
+    "적용까지"
+  ],
+  "outcomes": [
+    {
+      "scenario": "A",
+      "option": "idem-key",
+      "headline": "재시도 143건이 모두 저장된 첫 응답(200, 지급 ID 그대로)을 받았다. 중복 0, 제휴사도 성공으로 기록한다.",
+      "short": "중복 0 · 실패 0 · 3일",
+      "stats": [
+        {
+          "value": 0,
+          "unit": "건",
+          "tone": "ok"
+        },
+        {
+          "value": 0,
+          "unit": "건",
+          "tone": "ok"
+        },
+        {
+          "value": 0,
+          "unit": "건",
+          "tone": "ok"
+        },
+        {
+          "value": "3일",
+          "tone": "neutral",
+          "note": "제휴사 헤더 추가(코드 배포) + 키 저장소"
+        }
+      ],
+      "chart": {
+        "title": "지연 40분 동안 쌓인 중복 지급",
+        "unit": "건",
+        "xLabels": [
+          "+10분",
+          "+20분",
+          "+30분",
+          "+40분"
+        ],
+        "yMin": 0,
+        "yMax": 160,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              14,
+              60,
+              112,
+              143
+            ]
+          },
+          {
+            "label": "멱등키",
+            "role": "current",
+            "values": [
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ],
+        "thresholds": []
+      },
+      "sequence": {
+        "t0": "14:23:05.000",
+        "lanes": [
+          {
+            "id": "partner",
+            "label": "제휴사 A"
+          },
+          {
+            "id": "server",
+            "label": "포인트 서버"
+          },
+          {
+            "id": "keys",
+            "label": "키 저장소"
+          },
+          {
+            "id": "db",
+            "label": "DB"
+          },
+          {
+            "id": "notify",
+            "label": "알림 서비스"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "POST /grant · Idempotency-Key: ptx-7731"
+          },
+          {
+            "t": 10,
+            "from": "server",
+            "to": "keys",
+            "kind": "request",
+            "label": "키 확인: 처음 본 키 → '처리 중'으로 선점"
+          },
+          {
+            "t": 25,
+            "from": "server",
+            "to": "db",
+            "kind": "request",
+            "label": "INSERT point_grant"
+          },
+          {
+            "t": 270,
+            "from": "db",
+            "to": "server",
+            "kind": "commit",
+            "label": "커밋 완료 · G-50211"
+          },
+          {
+            "t": 275,
+            "from": "server",
+            "to": "notify",
+            "kind": "request",
+            "label": "알림 요청 (느림)"
+          },
+          {
+            "t": 3000,
+            "from": "partner",
+            "to": "partner",
+            "kind": "timeout",
+            "label": "3초 타임아웃 → 실패로 판단"
+          },
+          {
+            "t": 4310,
+            "from": "notify",
+            "to": "server",
+            "kind": "response",
+            "label": "알림 응답"
+          },
+          {
+            "t": 4312,
+            "from": "server",
+            "to": "keys",
+            "kind": "commit",
+            "label": "키에 결과 저장: 200 · G-50211"
+          },
+          {
+            "t": 8000,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "재시도 · 같은 Idempotency-Key"
+          },
+          {
+            "t": 8008,
+            "from": "server",
+            "to": "keys",
+            "kind": "request",
+            "label": "키 확인: 이미 처리됨"
+          },
+          {
+            "t": 8010,
+            "from": "keys",
+            "to": "server",
+            "kind": "response",
+            "label": "저장된 응답 200 · G-50211"
+          },
+          {
+            "t": 8015,
+            "from": "server",
+            "to": "partner",
+            "kind": "response",
+            "label": "같은 200 · G-50211 — DB에는 가지 않음"
+          }
+        ]
+      },
+      "gains": [
+        "중복 0. 재시도는 살려 둔 채 결과는 한 번만 반영된다.",
+        "재시도가 첫 요청과 같은 응답(지급 ID)을 받아 양쪽 기록이 맞는다.",
+        "요청이 서버에 닿지 못한 경우에도 재시도가 그대로 복구해 준다."
+      ],
+      "costs": [
+        "제휴사가 코드를 바꿔야 한다(여기서는 3일).",
+        "키 저장소를 운영해야 한다(키·응답 보관 기간, 저장소 장애 시 동작).",
+        "같은 키가 '처리 중'일 때 들어온 요청을 어떻게 할지 규칙이 필요하다(예: 409 처리 중, 잠시 후 재시도).",
+        "헤더 없이 들어오는 요청은 보호하지 못한다."
+      ],
+      "fitsWhen": "상대가 요청 형식을 바꿀 수 있고, 재시도를 살려 두면서 결과를 한 번만 반영해야 할 때."
+    },
+    {
+      "scenario": "A",
+      "option": "retry-off",
+      "headline": "중복은 0. 대신 타임아웃 143건이 제휴사 쪽에 '실패'로 남는다. 실제로는 모두 지급됐는데, 한 건씩 사람이 확인한다.",
+      "short": "중복 0 · 실패 143 · 1일",
+      "stats": [
+        {
+          "value": 0,
+          "unit": "건",
+          "tone": "ok"
+        },
+        {
+          "value": 143,
+          "unit": "건",
+          "tone": "warn",
+          "note": "실제로는 모두 지급됨"
+        },
+        {
+          "value": 143,
+          "unit": "건",
+          "tone": "warn",
+          "note": "처리 여부 확인 문의"
+        },
+        {
+          "value": "1일",
+          "tone": "neutral",
+          "note": "제휴사 설정 변경"
+        }
+      ],
+      "chart": {
+        "title": "지연 40분 동안 쌓인 중복 지급과 확인할 건",
+        "unit": "건",
+        "xLabels": [
+          "+10분",
+          "+20분",
+          "+30분",
+          "+40분"
+        ],
+        "yMin": 0,
+        "yMax": 160,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때 중복",
+            "role": "baseline",
+            "values": [
+              14,
+              60,
+              112,
+              143
+            ]
+          },
+          {
+            "label": "재시도 끄기 · 중복",
+            "role": "current",
+            "values": [
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "label": "재시도 끄기 · 사람이 확인할 건",
+            "role": "alt",
+            "values": [
+              14,
+              60,
+              112,
+              143
+            ]
+          }
+        ],
+        "thresholds": []
+      },
+      "sequence": {
+        "t0": "14:23:05.000",
+        "lanes": [
+          {
+            "id": "partner",
+            "label": "제휴사 A"
+          },
+          {
+            "id": "server",
+            "label": "포인트 서버"
+          },
+          {
+            "id": "db",
+            "label": "DB"
+          },
+          {
+            "id": "notify",
+            "label": "알림 서비스"
+          },
+          {
+            "id": "ops",
+            "label": "우리 운영 담당"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "POST /grant ptx=…7731"
+          },
+          {
+            "t": 25,
+            "from": "server",
+            "to": "db",
+            "kind": "request",
+            "label": "INSERT point_grant"
+          },
+          {
+            "t": 270,
+            "from": "db",
+            "to": "server",
+            "kind": "commit",
+            "label": "커밋 완료 · G-50211"
+          },
+          {
+            "t": 275,
+            "from": "server",
+            "to": "notify",
+            "kind": "request",
+            "label": "알림 요청 (느림)"
+          },
+          {
+            "t": 3000,
+            "from": "partner",
+            "to": "partner",
+            "kind": "timeout",
+            "label": "3초 타임아웃 → '실패' 기록, 재시도 안 함"
+          },
+          {
+            "t": 4310,
+            "from": "notify",
+            "to": "server",
+            "kind": "response",
+            "label": "알림 응답"
+          },
+          {
+            "t": 4315,
+            "from": "server",
+            "to": "partner",
+            "kind": "error",
+            "label": "200 OK를 보내지만 연결이 이미 없음"
+          },
+          {
+            "t": 1800000,
+            "from": "partner",
+            "to": "ops",
+            "kind": "request",
+            "label": "\"ptx=…7731 처리됐나요?\" 확인 요청"
+          },
+          {
+            "t": 1830000,
+            "from": "ops",
+            "to": "db",
+            "kind": "request",
+            "label": "거래번호로 지급 내역 조회"
+          },
+          {
+            "t": 1860000,
+            "from": "ops",
+            "to": "partner",
+            "kind": "response",
+            "label": "\"지급됨(G-50211)\" 회신 — 이 일이 143번"
+          }
+        ]
+      },
+      "gains": [
+        "중복 0. 우리 쪽은 아무것도 바꾸지 않는다.",
+        "가장 빨리 적용된다(설정 한 줄)."
+      ],
+      "costs": [
+        "'처리됐는지 모르는 거래'가 사람 일로 넘어온다. 고객 화면에는 실패가 떴는데 포인트는 들어와 있다.",
+        "요청이 서버에 아예 닿지 못한 경우에도 다시 보내지 않으므로, 그때는 미지급이 생긴다.",
+        "타임아웃이 늘수록 확인 업무도 같이 는다."
+      ],
+      "fitsWhen": "타임아웃이 드물고 건당 확인 비용을 감당할 수 있을 때, 또는 더 나은 장치를 만들기 전까지의 임시 조치."
+    },
+    {
+      "scenario": "A",
+      "option": "unique",
+      "headline": "DB가 두 번째 INSERT를 거부해 중복 0. 재시도 143건은 409를 받는다. 제휴사가 409를 '이미 처리됨'으로 읽도록 바꾸기 전까지는 '실패'로 남는다.",
+      "short": "중복 0 · 실패 143(3일 뒤 0) · 1일",
+      "stats": [
+        {
+          "value": 0,
+          "unit": "건",
+          "tone": "ok"
+        },
+        {
+          "value": 143,
+          "unit": "건",
+          "tone": "warn",
+          "note": "409를 실패로 읽음 · 제휴사가 해석을 바꾸면(3일) 0"
+        },
+        {
+          "value": 143,
+          "unit": "건",
+          "tone": "warn",
+          "note": "409 받은 거래 목록을 제휴사에 공유"
+        },
+        {
+          "value": "1일",
+          "tone": "neutral",
+          "note": "기존 중복 143행 정리 후 인덱스 추가"
+        }
+      ],
+      "chart": {
+        "title": "지연 40분 동안 쌓인 중복 지급과 409 응답",
+        "unit": "건",
+        "xLabels": [
+          "+10분",
+          "+20분",
+          "+30분",
+          "+40분"
+        ],
+        "yMin": 0,
+        "yMax": 160,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때 중복",
+            "role": "baseline",
+            "values": [
+              14,
+              60,
+              112,
+              143
+            ]
+          },
+          {
+            "label": "유니크 제약 · 중복",
+            "role": "current",
+            "values": [
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "label": "유니크 제약 · 409 응답",
+            "role": "alt",
+            "values": [
+              14,
+              60,
+              112,
+              143
+            ]
+          }
+        ],
+        "thresholds": []
+      },
+      "sequence": {
+        "t0": "14:23:05.000",
+        "lanes": [
+          {
+            "id": "partner",
+            "label": "제휴사 A"
+          },
+          {
+            "id": "server",
+            "label": "포인트 서버"
+          },
+          {
+            "id": "db",
+            "label": "DB"
+          },
+          {
+            "id": "notify",
+            "label": "알림 서비스"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "POST /grant ptx=…7731"
+          },
+          {
+            "t": 25,
+            "from": "server",
+            "to": "db",
+            "kind": "request",
+            "label": "INSERT point_grant"
+          },
+          {
+            "t": 270,
+            "from": "db",
+            "to": "server",
+            "kind": "commit",
+            "label": "커밋 완료 · G-50211"
+          },
+          {
+            "t": 275,
+            "from": "server",
+            "to": "notify",
+            "kind": "request",
+            "label": "알림 요청 (느림)"
+          },
+          {
+            "t": 3000,
+            "from": "partner",
+            "to": "partner",
+            "kind": "timeout",
+            "label": "3초 타임아웃 → 실패로 판단"
+          },
+          {
+            "t": 4310,
+            "from": "notify",
+            "to": "server",
+            "kind": "response",
+            "label": "알림 응답"
+          },
+          {
+            "t": 8000,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "같은 ptx로 재시도"
+          },
+          {
+            "t": 8025,
+            "from": "server",
+            "to": "db",
+            "kind": "request",
+            "label": "INSERT point_grant (ptx=…7731)"
+          },
+          {
+            "t": 8031,
+            "from": "db",
+            "to": "server",
+            "kind": "error",
+            "label": "거부: Duplicate entry — partner_tx_id UNIQUE"
+          },
+          {
+            "t": 8036,
+            "from": "server",
+            "to": "partner",
+            "kind": "error",
+            "label": "409 DUPLICATE_TRANSACTION"
+          },
+          {
+            "t": 8040,
+            "from": "partner",
+            "to": "partner",
+            "kind": "timeout",
+            "label": "제휴사: 2xx가 아니니 '실패'로 기록 (지금 해석 그대로라면)"
+          }
+        ]
+      },
+      "gains": [
+        "중복 0. 재시도든 동시 요청이든 배치 재처리든, 어떤 경로로 들어와도 DB가 마지막에 막는다.",
+        "제휴사 변경 없이 우리 쪽만으로 적용된다.",
+        "재시도는 살아 있으므로 서버에 닿지 못한 요청은 복구된다."
+      ],
+      "costs": [
+        "재시도는 성공 응답이 아니라 409를 받는다. 상대가 이 코드를 '이미 처리됨'으로 해석해야 깔끔해진다.",
+        "인덱스를 걸기 전에 이미 쌓인 중복 행을 먼저 정리해야 한다. 큰 테이블이면 온라인 인덱스 생성 계획이 필요하다.",
+        "첫 응답(지급 ID)을 돌려주려면 거래번호로 다시 조회하는 코드가 더 필요하다."
+      ],
+      "fitsWhen": "상대가 무엇을 하든 우리 쪽만으로 돈이 두 번 나가는 것을 확실히 막아야 할 때. 멱등키를 쓰더라도 마지막 안전망으로 같이 둔다."
+    },
+    {
+      "scenario": "A",
+      "option": "reconcile",
+      "headline": "지급 경로는 그대로라 중복 143건이 나간다. 다음 날 03:00 대사에서 모두 찾아 회수하지만, 11건은 이미 써 버려 회수하지 못한다.",
+      "short": "중복 143(회수 못 함 11) · 실패 0 · 1주",
+      "stats": [
+        {
+          "value": 143,
+          "unit": "건",
+          "tone": "warn",
+          "note": "다음 날 03:00에 발견"
+        },
+        {
+          "value": 0,
+          "unit": "건",
+          "tone": "ok"
+        },
+        {
+          "value": 11,
+          "unit": "건",
+          "tone": "warn",
+          "note": "이미 써 버려 회수 못 한 건 · 나머지 132건은 배치가 자동 회수"
+        },
+        {
+          "value": "1주",
+          "tone": "neutral",
+          "note": "대사 배치 작성"
+        }
+      ],
+      "chart": {
+        "title": "지연 40분 동안 쌓인 중복 지급",
+        "unit": "건",
+        "xLabels": [
+          "+10분",
+          "+20분",
+          "+30분",
+          "+40분"
+        ],
+        "yMin": 0,
+        "yMax": 160,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              14,
+              60,
+              112,
+              143
+            ]
+          },
+          {
+            "label": "사후 대사 · 중복 (막지 않음)",
+            "role": "current",
+            "values": [
+              14,
+              60,
+              112,
+              143
+            ]
+          },
+          {
+            "label": "그중 다음 날 회수 전에 사용됨",
+            "role": "alt",
+            "values": [
+              1,
+              5,
+              9,
+              11
+            ]
+          }
+        ],
+        "thresholds": []
+      },
+      "sequence": {
+        "t0": "14:23:05.000",
+        "lanes": [
+          {
+            "id": "partner",
+            "label": "제휴사 A"
+          },
+          {
+            "id": "server",
+            "label": "포인트 서버"
+          },
+          {
+            "id": "db",
+            "label": "DB"
+          },
+          {
+            "id": "batch",
+            "label": "대사 배치"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "POST /grant ptx=…7731"
+          },
+          {
+            "t": 270,
+            "from": "server",
+            "to": "db",
+            "kind": "commit",
+            "label": "커밋 · G-50211"
+          },
+          {
+            "t": 3000,
+            "from": "partner",
+            "to": "partner",
+            "kind": "timeout",
+            "label": "3초 타임아웃 → 실패로 판단"
+          },
+          {
+            "t": 8000,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "같은 ptx로 재시도"
+          },
+          {
+            "t": 8268,
+            "from": "server",
+            "to": "db",
+            "kind": "commit",
+            "label": "커밋 · G-50238 (중복 지급, 막지 않음)"
+          },
+          {
+            "t": 8620,
+            "from": "server",
+            "to": "partner",
+            "kind": "response",
+            "label": "200 OK"
+          },
+          {
+            "t": 45415000,
+            "from": "batch",
+            "to": "partner",
+            "kind": "request",
+            "label": "다음 날 03:00 · 제휴사 정산 파일 받기"
+          },
+          {
+            "t": 45420000,
+            "from": "batch",
+            "to": "db",
+            "kind": "request",
+            "label": "거래번호별 지급 내역과 비교"
+          },
+          {
+            "t": 45425000,
+            "from": "db",
+            "to": "batch",
+            "kind": "error",
+            "label": "ptx=…7731: 정산 1건, 지급 2건 → 불일치"
+          },
+          {
+            "t": 45430000,
+            "from": "batch",
+            "to": "db",
+            "kind": "commit",
+            "label": "G-50238 회수 (이미 썼다면 회수 실패 → 고객 안내)"
+          }
+        ]
+      },
+      "gains": [
+        "지급 경로를 건드리지 않아 위험한 배포가 없다.",
+        "원인이 무엇이든(재시도, 버그, 수동 실수) 어긋난 건을 찾아낸다.",
+        "제휴사 변경이 필요 없고, 제휴사 쪽 '실패'도 생기지 않는다."
+      ],
+      "costs": [
+        "중복을 막지 않는다. 나중에 고칠 뿐이다.",
+        "회수 전에 써 버린 포인트는 손실이 되거나 고객 분쟁이 된다.",
+        "회원 입장에서는 들어왔던 포인트가 다음 날 빠진다."
+      ],
+      "fitsWhen": "지금 당장 지급 경로를 바꾸기 어렵거나, 어떤 예방책을 써도 새는 건을 잡아야 할 때. 단독 해결책이라기보다 안전망."
+    },
+    {
+      "scenario": "B",
+      "option": "idem-key",
+      "headline": "제휴사가 헤더를 보낼 수 없어 3주 동안 효과가 없다. 키가 없는 요청은 검사를 건너뛰고, 이벤트 지연 40분 동안 중복 2,400건이 나간다.",
+      "short": "중복 2,400 · 실패 0 · 3주 뒤",
+      "stats": [
+        {
+          "value": 2400,
+          "unit": "건",
+          "tone": "warn",
+          "note": "헤더 없는 요청은 보호 못 함"
+        },
+        {
+          "value": 0,
+          "unit": "건",
+          "tone": "ok"
+        },
+        {
+          "value": 2400,
+          "unit": "건",
+          "tone": "warn",
+          "note": "찾아낼 장치도 없음"
+        },
+        {
+          "value": "3주 뒤",
+          "tone": "warn",
+          "note": "제휴사 배포 동결 해제 후"
+        }
+      ],
+      "chart": {
+        "title": "이벤트 지연 40분 동안 쌓인 중복 지급",
+        "unit": "건",
+        "xLabels": [
+          "+10분",
+          "+20분",
+          "+30분",
+          "+40분"
+        ],
+        "yMin": 0,
+        "yMax": 2600,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              280,
+              1100,
+              2000,
+              2400
+            ]
+          },
+          {
+            "label": "멱등키 (헤더 없음)",
+            "role": "current",
+            "values": [
+              280,
+              1100,
+              2000,
+              2400
+            ]
+          }
+        ],
+        "thresholds": []
+      },
+      "sequence": {
+        "t0": "14:23:05.000",
+        "lanes": [
+          {
+            "id": "partner",
+            "label": "제휴사 A"
+          },
+          {
+            "id": "server",
+            "label": "포인트 서버"
+          },
+          {
+            "id": "keys",
+            "label": "키 저장소"
+          },
+          {
+            "id": "db",
+            "label": "DB"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "POST /grant ptx=…7731 · Idempotency-Key 헤더 없음 (배포 동결)"
+          },
+          {
+            "t": 5,
+            "from": "server",
+            "to": "server",
+            "kind": "timeout",
+            "label": "키가 없으니 키 확인을 건너뜀"
+          },
+          {
+            "t": 270,
+            "from": "server",
+            "to": "db",
+            "kind": "commit",
+            "label": "커밋 · G-50211"
+          },
+          {
+            "t": 3000,
+            "from": "partner",
+            "to": "partner",
+            "kind": "timeout",
+            "label": "3초 타임아웃 → 실패로 판단"
+          },
+          {
+            "t": 8000,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "재시도 · 여전히 헤더 없음"
+          },
+          {
+            "t": 8005,
+            "from": "server",
+            "to": "server",
+            "kind": "timeout",
+            "label": "키 확인 건너뜀"
+          },
+          {
+            "t": 8268,
+            "from": "server",
+            "to": "db",
+            "kind": "commit",
+            "label": "커밋 · G-50238 (중복 지급)"
+          },
+          {
+            "t": 8620,
+            "from": "server",
+            "to": "partner",
+            "kind": "response",
+            "label": "200 OK"
+          }
+        ]
+      },
+      "gains": [
+        "3주 뒤 제휴사가 헤더를 붙이면 그때부터는 A 상황과 같은 효과를 낸다."
+      ],
+      "costs": [
+        "상대가 바꿔야 하는 해결안은 상대의 일정에 묶인다. 이벤트 기간에는 효과가 없다.",
+        "그동안 생긴 중복을 찾아낼 장치가 따로 없다."
+      ],
+      "fitsWhen": "상대가 바꿀 수 없을 때는 맞지 않는다. 키를 상대가 주는 헤더 대신 우리가 이미 받는 거래번호에서 만들면 우리 쪽만으로도 가능해진다 — 그 방향이 유니크 제약이다."
+    },
+    {
+      "scenario": "B",
+      "option": "retry-off",
+      "headline": "재시도 설정은 제휴사 쪽에 있다. 3주 동안 바꿀 수 없어 이벤트 지연 40분 동안 중복 2,400건이 그대로 쌓인다.",
+      "short": "중복 2,400 · 실패 0 · 3주 뒤",
+      "stats": [
+        {
+          "value": 2400,
+          "unit": "건",
+          "tone": "warn",
+          "note": "재시도가 그대로 들어옴"
+        },
+        {
+          "value": 0,
+          "unit": "건",
+          "tone": "ok"
+        },
+        {
+          "value": 2400,
+          "unit": "건",
+          "tone": "warn",
+          "note": "찾아낼 장치도 없음"
+        },
+        {
+          "value": "3주 뒤",
+          "tone": "warn",
+          "note": "제휴사 배포 동결 해제 후"
+        }
+      ],
+      "chart": {
+        "title": "이벤트 지연 40분 동안 쌓인 중복 지급",
+        "unit": "건",
+        "xLabels": [
+          "+10분",
+          "+20분",
+          "+30분",
+          "+40분"
+        ],
+        "yMin": 0,
+        "yMax": 2600,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              280,
+              1100,
+              2000,
+              2400
+            ]
+          },
+          {
+            "label": "재시도 끄기 (적용 못 함)",
+            "role": "current",
+            "values": [
+              280,
+              1100,
+              2000,
+              2400
+            ]
+          }
+        ],
+        "thresholds": []
+      },
+      "sequence": {
+        "t0": "14:23:05.000",
+        "lanes": [
+          {
+            "id": "partner",
+            "label": "제휴사 A"
+          },
+          {
+            "id": "server",
+            "label": "포인트 서버"
+          },
+          {
+            "id": "db",
+            "label": "DB"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "POST /grant ptx=…7731"
+          },
+          {
+            "t": 270,
+            "from": "server",
+            "to": "db",
+            "kind": "commit",
+            "label": "커밋 · G-50211"
+          },
+          {
+            "t": 3000,
+            "from": "partner",
+            "to": "partner",
+            "kind": "timeout",
+            "label": "3초 타임아웃 → 재시도 설정은 그대로 (배포 동결)"
+          },
+          {
+            "t": 8000,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "같은 ptx로 재시도"
+          },
+          {
+            "t": 8268,
+            "from": "server",
+            "to": "db",
+            "kind": "commit",
+            "label": "커밋 · G-50238 (중복 지급)"
+          },
+          {
+            "t": 8620,
+            "from": "server",
+            "to": "partner",
+            "kind": "response",
+            "label": "200 OK"
+          }
+        ]
+      },
+      "gains": [
+        "3주 뒤 설정을 바꾸면 그때부터는 A 상황과 같은 효과(중복 0, 대신 확인 업무)를 낸다."
+      ],
+      "costs": [
+        "우리가 손댈 수 없는 곳의 설정이라 이벤트 기간에는 효과가 없다.",
+        "트래픽 10배에서 타임아웃이 늘어, 끄더라도 확인할 건이 A의 17배(2,400건)가 된다."
+      ],
+      "fitsWhen": "상대가 즉시 설정을 바꿀 수 있고 타임아웃이 드물 때. 이 상황에는 맞지 않는다."
+    },
+    {
+      "scenario": "B",
+      "option": "unique",
+      "headline": "우리 쪽 변경만으로 이벤트 전에 적용된다. 중복 0. 대신 재시도 2,400건이 409를 받아, 제휴사가 해석을 못 바꾸는 3주 동안 '실패'로 남는다.",
+      "short": "중복 0 · 실패 2,400 · 1일",
+      "stats": [
+        {
+          "value": 0,
+          "unit": "건",
+          "tone": "ok",
+          "note": "동시 요청 경합에서도 하나만 통과"
+        },
+        {
+          "value": 2400,
+          "unit": "건",
+          "tone": "warn",
+          "note": "409를 실패로 읽음 · 실제로는 지급됨"
+        },
+        {
+          "value": 2400,
+          "unit": "건",
+          "tone": "warn",
+          "note": "409 받은 거래 목록을 하루 한 번 공유"
+        },
+        {
+          "value": "1일",
+          "tone": "ok",
+          "note": "이벤트 전, 우리 쪽만"
+        }
+      ],
+      "chart": {
+        "title": "이벤트 지연 40분 동안 쌓인 중복 지급과 409 응답",
+        "unit": "건",
+        "xLabels": [
+          "+10분",
+          "+20분",
+          "+30분",
+          "+40분"
+        ],
+        "yMin": 0,
+        "yMax": 2600,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때 중복",
+            "role": "baseline",
+            "values": [
+              280,
+              1100,
+              2000,
+              2400
+            ]
+          },
+          {
+            "label": "유니크 제약 · 중복",
+            "role": "current",
+            "values": [
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "label": "유니크 제약 · 409 응답",
+            "role": "alt",
+            "values": [
+              280,
+              1100,
+              2000,
+              2400
+            ]
+          }
+        ],
+        "thresholds": []
+      },
+      "sequence": {
+        "t0": "14:23:05.000",
+        "lanes": [
+          {
+            "id": "partner",
+            "label": "제휴사 A"
+          },
+          {
+            "id": "server",
+            "label": "포인트 서버"
+          },
+          {
+            "id": "db",
+            "label": "DB"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "POST /grant ptx=…7731 (헤더 변경 없음)"
+          },
+          {
+            "t": 25,
+            "from": "server",
+            "to": "db",
+            "kind": "request",
+            "label": "INSERT point_grant"
+          },
+          {
+            "t": 270,
+            "from": "db",
+            "to": "server",
+            "kind": "commit",
+            "label": "커밋 · G-50211"
+          },
+          {
+            "t": 3000,
+            "from": "partner",
+            "to": "partner",
+            "kind": "timeout",
+            "label": "3초 타임아웃 (이벤트 부하로 더 잦음)"
+          },
+          {
+            "t": 8000,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "같은 ptx로 재시도"
+          },
+          {
+            "t": 8025,
+            "from": "server",
+            "to": "db",
+            "kind": "request",
+            "label": "INSERT point_grant (ptx=…7731)"
+          },
+          {
+            "t": 8031,
+            "from": "db",
+            "to": "server",
+            "kind": "error",
+            "label": "거부: partner_tx_id UNIQUE"
+          },
+          {
+            "t": 8036,
+            "from": "server",
+            "to": "partner",
+            "kind": "error",
+            "label": "409 DUPLICATE_TRANSACTION"
+          },
+          {
+            "t": 8040,
+            "from": "partner",
+            "to": "partner",
+            "kind": "timeout",
+            "label": "제휴사: '실패'로 기록 (3주 동안 해석을 못 바꿈)"
+          }
+        ]
+      },
+      "gains": [
+        "상대가 아무것도 못 바꿔도, 트래픽이 10배여도 돈은 한 번만 나간다.",
+        "DB 제약은 동시에 들어온 같은 거래도 하나만 통과시킨다. 애플리케이션에서 '먼저 조회하고 없으면 INSERT'로는 이 경합을 막지 못한다.",
+        "이벤트 전에 적용할 수 있다."
+      ],
+      "costs": [
+        "409 2,400건이 제휴사 쪽 '실패'로 남는다. 실제로는 지급됐으므로, 목록을 공유하고 설명하는 일이 생긴다.",
+        "이벤트 직전 스키마 변경이다. 기존 중복 행 정리와 온라인 인덱스 생성을 미리 연습해야 한다."
+      ],
+      "fitsWhen": "상대가 바꿀 수 없고 규모가 커서, 우리 쪽만으로 중복을 확실히 막아야 할 때."
+    },
+    {
+      "scenario": "B",
+      "option": "reconcile",
+      "headline": "이벤트 트래픽 그대로 중복 2,400건이 나가고, 다음 날 대사에서 모두 찾아 회수한다. 190건은 이미 써 버려 회수하지 못한다.",
+      "short": "중복 2,400(회수 못 함 190) · 실패 0 · 1주",
+      "stats": [
+        {
+          "value": 2400,
+          "unit": "건",
+          "tone": "warn",
+          "note": "다음 날 03:00에 발견"
+        },
+        {
+          "value": 0,
+          "unit": "건",
+          "tone": "ok"
+        },
+        {
+          "value": 190,
+          "unit": "건",
+          "tone": "warn",
+          "note": "이미 써 버려 회수 못 한 건 · 나머지 2,210건은 배치가 자동 회수"
+        },
+        {
+          "value": "1주",
+          "tone": "ok",
+          "note": "이벤트 전, 지급 경로 변경 없음"
+        }
+      ],
+      "chart": {
+        "title": "이벤트 지연 40분 동안 쌓인 중복 지급",
+        "unit": "건",
+        "xLabels": [
+          "+10분",
+          "+20분",
+          "+30분",
+          "+40분"
+        ],
+        "yMin": 0,
+        "yMax": 2600,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              280,
+              1100,
+              2000,
+              2400
+            ]
+          },
+          {
+            "label": "사후 대사 · 중복 (막지 않음)",
+            "role": "current",
+            "values": [
+              280,
+              1100,
+              2000,
+              2400
+            ]
+          },
+          {
+            "label": "그중 다음 날 회수 전에 사용됨",
+            "role": "alt",
+            "values": [
+              22,
+              87,
+              158,
+              190
+            ]
+          }
+        ],
+        "thresholds": []
+      },
+      "sequence": {
+        "t0": "14:23:05.000",
+        "lanes": [
+          {
+            "id": "partner",
+            "label": "제휴사 A"
+          },
+          {
+            "id": "server",
+            "label": "포인트 서버"
+          },
+          {
+            "id": "db",
+            "label": "DB"
+          },
+          {
+            "id": "batch",
+            "label": "대사 배치"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "POST /grant ptx=…7731"
+          },
+          {
+            "t": 270,
+            "from": "server",
+            "to": "db",
+            "kind": "commit",
+            "label": "커밋 · G-50211"
+          },
+          {
+            "t": 3000,
+            "from": "partner",
+            "to": "partner",
+            "kind": "timeout",
+            "label": "3초 타임아웃"
+          },
+          {
+            "t": 8000,
+            "from": "partner",
+            "to": "server",
+            "kind": "request",
+            "label": "같은 ptx로 재시도"
+          },
+          {
+            "t": 8268,
+            "from": "server",
+            "to": "db",
+            "kind": "commit",
+            "label": "커밋 · G-50238 (중복 지급, 막지 않음)"
+          },
+          {
+            "t": 8620,
+            "from": "server",
+            "to": "partner",
+            "kind": "response",
+            "label": "200 OK — 제휴사는 성공으로 기록"
+          },
+          {
+            "t": 45415000,
+            "from": "batch",
+            "to": "partner",
+            "kind": "request",
+            "label": "다음 날 03:00 · 정산 파일 받기 (이벤트로 10배 크기)"
+          },
+          {
+            "t": 45420000,
+            "from": "batch",
+            "to": "db",
+            "kind": "request",
+            "label": "거래번호별 지급 내역과 비교"
+          },
+          {
+            "t": 45425000,
+            "from": "db",
+            "to": "batch",
+            "kind": "error",
+            "label": "불일치 2,400건"
+          },
+          {
+            "t": 45430000,
+            "from": "batch",
+            "to": "db",
+            "kind": "commit",
+            "label": "회수 2,210건 성공 · 190건은 이미 사용됨 → 고객 안내"
+          }
+        ]
+      },
+      "gains": [
+        "이벤트 기간에 지급 경로를 전혀 건드리지 않는다. 배포 위험이 없다.",
+        "제휴사 쪽 '실패'가 생기지 않는다.",
+        "재시도 말고 다른 이유로 어긋난 건도 함께 잡힌다."
+      ],
+      "costs": [
+        "규모가 커지면 새는 양도 커진다. 회수 못 한 190건은 손실 또는 고객 분쟁.",
+        "회원 2,400명이 들어온 포인트가 다음 날 빠지는 경험을 한다.",
+        "중복 자체는 그대로 생긴다."
+      ],
+      "fitsWhen": "지급 경로를 바꾸기 위험한 시기에, 새는 것을 하루 안에 잡아내는 안전망이 필요할 때. 유니크 제약과 함께 두면 '막고 + 검산'이 된다."
+    }
+  ],
+  "wrapup": {
+    "prompts": [
+      "같은 선택지가 A와 B에서 왜 다르게 끝났나? 결과를 가른 조건(누가 바꿀 수 있나, 트래픽 규모, 반영까지 걸리는 시간)을 짚어 본다.",
+      "'재시도를 막는' 쪽(재시도 끄기)과 '재시도를 안전하게 만드는' 쪽(멱등키, 유니크 제약)은 무엇을 대가로 내주었나?",
+      "예방(멱등키, 유니크 제약)과 사후 검산(대사)을 함께 둔다면 어떤 조합이 되나?"
+    ],
+    "notes": [
+      "실무에서는 하나만 고르기보다 겹쳐 쓰는 경우가 많다. 예: 멱등키로 같은 응답을 돌려주고, 유니크 제약으로 마지막에 막고, 대사로 그래도 새는 건을 잡는다.",
+      "이 사건의 출발점인 '커밋 뒤 느린 동기 호출'(알림 서비스)도 따로 손볼 거리다. 알림을 비동기로 돌리면 타임아웃 자체가 줄어든다."
+    ]
+  }
+}

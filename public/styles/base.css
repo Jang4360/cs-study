@@ -397,65 +397,6 @@ svg {
   line-height: 1.45;
 }
 
-/* Term Popover */
-.term-popover {
-  position: fixed;
-  z-index: 900;
-  width: min(340px, calc(100vw - 24px));
-  padding: var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--surface-bg);
-  color: var(--surface-fg);
-  border: 2px solid var(--surface-fg);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
-}
-
-.term-popover-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-}
-
-.term-popover-title {
-  font-size: 1rem;
-  font-weight: 800;
-}
-
-.term-popover-close {
-  min-width: 44px;
-  min-height: 44px;
-  margin: -0.5rem -0.5rem -0.5rem 0;
-  border: none;
-  background: transparent;
-  font-size: 1.4rem;
-  line-height: 1;
-  border-radius: var(--radius-md);
-}
-
-.term-popover-def {
-  margin: 0 0 var(--space-3);
-  font-size: 0.9rem;
-  line-height: 1.55;
-}
-
-.term-popover-foot {
-  border-top: 1px solid var(--surface-border);
-  padding-top: var(--space-2);
-}
-
-.term-popover-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  font-size: 0.875rem;
-  font-weight: 700;
-  color: var(--focus-color);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 /* Confirmation Sheet Modal */
 .sheet-backdrop {
   position: fixed;

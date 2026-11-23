@@ -2,12 +2,19 @@
  * Hash router with mode synchronization (body[data-mode="quest" | "learn"]).
  * Routes:
  *   #/                        -> quest-home (quest)
- *   #/incident/:id            -> incident (quest)
- *   #/incident/:id/result     -> incident-result (quest)
+ *   #/incident/:id            -> incident (quest, experiential format)
  *   #/learn                   -> learn-home (learn)
  *   #/learn/topic/:topicId    -> learn-topic (learn) [?from=:incidentId]
  *   #/learn/:domain           -> learn-category (learn)
  */
+
+function safeDecode(v) {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
 
 export function parseHash(rawHash = window.location.hash) {
   let clean = rawHash || '#/';
@@ -31,10 +38,7 @@ export function parseHash(rawHash = window.location.hash) {
   }
 
   if (parts[0] === 'incident' && parts[1]) {
-    const id = decodeURIComponent(parts[1]);
-    if (parts[2] === 'result') {
-      return { name: 'incident-result', mode: 'quest', params: { id }, query };
-    }
+    const id = safeDecode(parts[1]);
     return { name: 'incident', mode: 'quest', params: { id }, query };
   }
 
@@ -46,14 +50,14 @@ export function parseHash(rawHash = window.location.hash) {
       return {
         name: 'learn-topic',
         mode: 'learn',
-        params: { topicId: decodeURIComponent(parts[2]) },
+        params: { topicId: safeDecode(parts[2]) },
         query,
       };
     }
     return {
       name: 'learn-category',
       mode: 'learn',
-      params: { domain: decodeURIComponent(parts[1]) },
+      params: { domain: safeDecode(parts[1]) },
       query,
     };
   }

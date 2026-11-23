@@ -81,9 +81,7 @@
       "definition": "메모리가 고갈되면 커널이 프로세스를 골라 강제 종료하는 장치."
     }
   ],
-  "relatedIncidents": [
-    "inc-003"
-  ],
+  "relatedIncidents": [],
   "sources": [
     {
       "title": "Linux kernel docs: Out Of Memory handling",

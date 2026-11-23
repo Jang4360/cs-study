@@ -107,9 +107,7 @@
       "definition": "다이렉트 버퍼로 쓸 수 있는 힙 밖 메모리의 한도. 지정하지 않으면 보통 -Xmx와 같다."
     }
   ],
-  "relatedIncidents": [
-    "inc-003"
-  ],
+  "relatedIncidents": [],
   "sources": [
     {
       "title": "Oracle: Native Memory Tracking",

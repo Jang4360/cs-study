@@ -1,0 +1,1600 @@
+{
+  "id": "inc-003",
+  "format": "experience-v1",
+  "title": "로그 없이 사라진 서버",
+  "summary": "앱 로그엔 에러가 없는데 서버가 새벽에 두 번 재시작됐다. 힙 밖 메모리를 보고, 해결안 네 가지를 두 상황에서 돌려 본다.",
+  "simulated": true,
+  "domains": {
+    "primary": "os",
+    "secondary": [
+      "infra"
+    ]
+  },
+  "concepts": [
+    "os-memory-oom",
+    "os-jvm-memory",
+    "infra-canary-rollback"
+  ],
+  "briefing": {
+    "from": "팀장 · 2026-11-21(토) 06:30",
+    "message": "point-api-02가 새벽에 두 번 재시작됐다는 알림이 왔어요. 앱 로그엔 에러가 하나도 없대요. 왜 죽었는지, 또 죽을지 보고 조치 방향 정해 주세요. 같은 서비스인 01번 서버는 멀쩡하답니다.",
+    "facts": [
+      {
+        "label": "서버",
+        "value": "point-api-02 (4 vCPU · 4GB RAM, 스왑 없음) · Java 17, -Xmx1g"
+      },
+      {
+        "label": "재시작",
+        "value": "03:12, 05:47 두 번 · systemd가 5초 뒤 자동 재시작"
+      },
+      {
+        "label": "배포",
+        "value": "11-20 23:40 v2.3.1 카나리를 02에만 배포 (01은 v2.3.0)"
+      }
+    ],
+    "system": {
+      "nodes": [
+        {
+          "id": "lb",
+          "label": "로드밸런서"
+        },
+        {
+          "id": "api02",
+          "label": "point-api-02 (v2.3.1)"
+        },
+        {
+          "id": "db",
+          "label": "DB"
+        }
+      ],
+      "branch": {
+        "from": "lb",
+        "label": "point-api-01 (v2.3.0)",
+        "note": "같은 트래픽을 나눠 받음"
+      },
+      "notes": [
+        "v2.3.1 변경: 영수증 업로드 요청 바디를 감사 로그용으로 캐시하는 RequestBodyLoggingFilter 추가.",
+        "JVM 힙은 1GB로 고정이다. 프로세스 전체 메모리(RSS)는 힙 + 힙 밖(다이렉트 버퍼, 메타스페이스, 스레드 등)이다."
+      ]
+    }
+  },
+  "metrics": {
+    "intro": "01번(v2.3.0)과 02번(v2.3.1)을 같은 시각으로 겹쳐 본다. 답을 고르지 않는다. 각 지표가 뜻하는 것과 정상 범위를 읽는다.",
+    "window": "2026-11-21 00:00~06:30, 30분 단위 (memstat.log, 01번은 같은 수집기)",
+    "items": [
+      {
+        "id": "rss",
+        "group": "OS 지표",
+        "label": "프로세스 RSS",
+        "chart": {
+          "unit": "MB",
+          "xLabels": [
+            "00:00",
+            "00:30",
+            "01:00",
+            "01:30",
+            "02:00",
+            "02:30",
+            "03:00",
+            "03:30",
+            "04:00",
+            "04:30",
+            "05:00",
+            "05:30",
+            "06:00",
+            "06:30"
+          ],
+          "yMin": 0,
+          "yMax": 4200,
+          "series": [
+            {
+              "label": "point-api-01 (v2.3.0)",
+              "role": "baseline",
+              "values": [
+                971,
+                945,
+                1022,
+                991,
+                961,
+                1005,
+                987,
+                976,
+                1011,
+                950,
+                991,
+                1022,
+                966,
+                1001
+              ]
+            },
+            {
+              "label": "point-api-02 (v2.3.1)",
+              "role": "current",
+              "values": [
+                945,
+                1440,
+                1760,
+                2135,
+                2520,
+                2850,
+                3260,
+                1170,
+                1605,
+                2020,
+                2610,
+                3160,
+                1120,
+                1730
+              ]
+            }
+          ],
+          "thresholds": [
+            {
+              "value": 3933,
+              "label": "서버 메모리 4GB"
+            }
+          ]
+        },
+        "meaning": "프로세스가 실제로 차지한 물리 메모리. 커널 OOM Killer가 보는 값이다.",
+        "normal": "힙 최대치(1GB) + 힙 밖 수백 MB 안에서 평평하다.",
+        "ifAbnormal": "계속 오르기만 하면 어딘가 반환되지 않는 메모리가 있다. 서버 메모리에 닿으면 커널이 프로세스를 죽인다(SIGKILL, 앱 로그 없음).",
+        "reading": "02번만 30분에 약 370MB씩 오르고, 3.2GB 근처에서 떨어진다(재시작). 01번은 평평하다."
+      },
+      {
+        "id": "heap",
+        "group": "JVM 지표",
+        "label": "힙 사용량",
+        "chart": {
+          "unit": "MB",
+          "xLabels": [
+            "00:00",
+            "00:30",
+            "01:00",
+            "01:30",
+            "02:00",
+            "02:30",
+            "03:00",
+            "03:30",
+            "04:00",
+            "04:30",
+            "05:00",
+            "05:30",
+            "06:00",
+            "06:30"
+          ],
+          "yMin": 0,
+          "yMax": 1100,
+          "series": [
+            {
+              "label": "point-api-01",
+              "role": "baseline",
+              "values": [
+                540,
+                515,
+                590,
+                560,
+                530,
+                575,
+                555,
+                545,
+                580,
+                520,
+                560,
+                590,
+                535,
+                570
+              ]
+            },
+            {
+              "label": "point-api-02",
+              "role": "current",
+              "values": [
+                480,
+                600,
+                560,
+                575,
+                590,
+                550,
+                570,
+                560,
+                585,
+                540,
+                600,
+                580,
+                520,
+                600
+              ]
+            }
+          ],
+          "thresholds": [
+            {
+              "value": 1024,
+              "label": "힙 최대 -Xmx1g"
+            }
+          ]
+        },
+        "meaning": "JVM이 관리하는 힙에서 쓰는 양. GC가 회수한다.",
+        "normal": "GC 주기에 따라 톱니 모양으로 오르내리며 최대치 아래에 머문다.",
+        "ifAbnormal": "최대치에 붙어 있으면 힙 누수나 부족을 의심하고, 힙 덤프를 본다.",
+        "reading": "두 서버 모두 정상이다. 힙만 보면 문제가 없어 보인다."
+      },
+      {
+        "id": "direct",
+        "group": "JVM 지표",
+        "label": "다이렉트 버퍼 사용량",
+        "chart": {
+          "unit": "MB",
+          "xLabels": [
+            "00:00",
+            "00:30",
+            "01:00",
+            "01:30",
+            "02:00",
+            "02:30",
+            "03:00",
+            "03:30",
+            "04:00",
+            "04:30",
+            "05:00",
+            "05:30",
+            "06:00",
+            "06:30"
+          ],
+          "yMin": 0,
+          "yMax": 3300,
+          "series": [
+            {
+              "label": "point-api-01",
+              "role": "baseline",
+              "values": [
+                61,
+                60,
+                62,
+                61,
+                61,
+                60,
+                62,
+                61,
+                61,
+                60,
+                61,
+                62,
+                61,
+                61
+              ]
+            },
+            {
+              "label": "point-api-02",
+              "role": "current",
+              "values": [
+                95,
+                470,
+                830,
+                1190,
+                1560,
+                1930,
+                2320,
+                240,
+                650,
+                1110,
+                1640,
+                2210,
+                230,
+                760
+              ]
+            }
+          ],
+          "thresholds": [
+            {
+              "value": 3072,
+              "label": "MaxDirectMemorySize 3GB"
+            }
+          ]
+        },
+        "meaning": "힙 밖에 직접 할당한 버퍼. GC가 아니라 명시적 해제(참조 카운트 등)로 돌려준다.",
+        "normal": "수십~수백 MB에서 평평하다.",
+        "ifAbnormal": "계속 늘면 버퍼를 할당하고 돌려주지 않는 코드가 있다. 한도(MaxDirectMemorySize)가 서버 메모리보다 크면 JVM 오류 대신 커널이 먼저 죽인다.",
+        "reading": "02번 RSS 증가분이 전부 여기서 나온다(RSS − 힙 − 다이렉트 = 370MB로 일정). 한도 3GB가 서버 메모리 4GB에 비해 너무 크다."
+      },
+      {
+        "id": "uploads",
+        "group": "업무 지표",
+        "label": "영수증 업로드 요청 수 (2시간 단위, 02번)",
+        "chart": {
+          "unit": "건",
+          "xLabels": [
+            "00시",
+            "02시",
+            "04시"
+          ],
+          "yMin": 0,
+          "yMax": 500,
+          "series": [
+            {
+              "label": "전날 같은 시각",
+              "role": "baseline",
+              "values": [
+                402,
+                231,
+                240
+              ]
+            },
+            {
+              "label": "오늘",
+              "role": "current",
+              "values": [
+                411,
+                228,
+                244
+              ]
+            }
+          ],
+          "thresholds": []
+        },
+        "meaning": "메모리를 쓰는 경로(영수증 업로드)로 들어온 요청 수.",
+        "normal": "전날 같은 시각과 비슷하다.",
+        "ifAbnormal": "늘었다면 트래픽 증가로 메모리가 오른 것일 수 있다.",
+        "reading": "트래픽은 전날과 같다. 같은 양의 요청에 메모리만 쌓인다 — 트래픽 급증이 아니다."
+      }
+    ],
+    "takeaway": [
+      "힙 지표는 정상이고, 이상은 RSS와 다이렉트 버퍼에서만 보인다. JVM 대시보드의 '힙'만 보면 놓친다.",
+      "앱 로그에 아무것도 없는 이유: 커널 OOM Killer는 SIGKILL로 죽여서 앱이 기록할 틈이 없다. 흔적은 dmesg와 systemd에 남는다."
+    ]
+  },
+  "cause": {
+    "intro": "v2.3.1이 뜬 23:40부터 03:12 첫 종료까지를 흐름으로 따라간다.",
+    "sequence": {
+      "t0": "23:40:05.000",
+      "lanes": [
+        {
+          "id": "client",
+          "label": "업로드 요청"
+        },
+        {
+          "id": "filter",
+          "label": "바디 로깅 필터"
+        },
+        {
+          "id": "direct",
+          "label": "다이렉트 메모리"
+        },
+        {
+          "id": "kernel",
+          "label": "커널"
+        },
+        {
+          "id": "systemd",
+          "label": "systemd"
+        }
+      ],
+      "steps": [
+        {
+          "t": 0,
+          "from": "client",
+          "to": "filter",
+          "kind": "request",
+          "label": "POST /v1/points/receipts (영수증 이미지 약 900KB)"
+        },
+        {
+          "t": 2,
+          "from": "filter",
+          "to": "direct",
+          "kind": "request",
+          "label": "감사 로그용으로 바디를 다이렉트 버퍼에 복사"
+        },
+        {
+          "t": 40,
+          "from": "filter",
+          "to": "client",
+          "kind": "response",
+          "label": "200 OK"
+        },
+        {
+          "t": 41,
+          "from": "filter",
+          "to": "filter",
+          "kind": "timeout",
+          "label": "버퍼 release() 호출 없음 → 참조 카운트가 0이 안 됨"
+        },
+        {
+          "t": 1800000,
+          "from": "direct",
+          "to": "direct",
+          "kind": "error",
+          "label": "30분 뒤: 다이렉트 버퍼 +370MB, 힙은 그대로"
+        },
+        {
+          "t": 12755000,
+          "from": "kernel",
+          "to": "kernel",
+          "kind": "error",
+          "label": "03:12:40 메모리 부족: java (anon-rss 3.4GB) 선택"
+        },
+        {
+          "t": 12755001,
+          "from": "kernel",
+          "to": "systemd",
+          "kind": "error",
+          "label": "SIGKILL — 앱은 로그를 남길 틈이 없음"
+        },
+        {
+          "t": 12760000,
+          "from": "systemd",
+          "to": "filter",
+          "kind": "request",
+          "label": "5초 뒤 자동 재시작 → 메모리 0부터 다시 쌓임"
+        }
+      ]
+    },
+    "takeaway": [
+      "v2.3.1의 필터가 업로드마다 다이렉트 버퍼를 잡고 돌려주지 않는다. 힙 밖이라 GC가 회수하지 않는다.",
+      "다이렉트 한도(3GB)가 서버 메모리(4GB)에 비해 커서, JVM이 OutOfMemoryError를 내기 전에 커널이 프로세스를 죽였다.",
+      "갈림길: 지금 서비스를 지킬 것인가, 원인을 고칠 것인가."
+    ]
+  },
+  "decision": {
+    "question": "또 죽지 않게 하려면 무엇을 할까? 정답은 없다. 하나를 골라 결과를 보고, 다른 상황으로 다시 돌려 본다.",
+    "options": [
+      {
+        "id": "rollback",
+        "label": "v2.3.0으로 롤백",
+        "summary": "02번을 이전 버전으로 되돌린다. 필터가 빠진다.",
+        "whoChanges": "우리(배포)"
+      },
+      {
+        "id": "scale-up",
+        "label": "메모리 8GB로 증설",
+        "summary": "02번 인스턴스를 8GB로 바꾼다. 누수는 그대로, 죽기까지 시간이 늘어난다.",
+        "whoChanges": "우리(인프라)"
+      },
+      {
+        "id": "cap-direct",
+        "label": "다이렉트 한도 낮추기",
+        "summary": "-XX:MaxDirectMemorySize=512m. 한도에 닿으면 커널 대신 JVM이 OutOfMemoryError를 낸다(로그가 남는다).",
+        "whoChanges": "우리(설정)"
+      },
+      {
+        "id": "fix-release",
+        "label": "필터 수정 (버퍼 해제)",
+        "summary": "필터에서 사용한 버퍼를 finally에서 release()한다. 수정·검증 후 배포.",
+        "whoChanges": "우리(코드)"
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "A",
+      "label": "평일 · 감사 로그는 다음 달부터",
+      "conditions": [
+        {
+          "label": "트래픽",
+          "value": "평소 (영수증 업로드 시간당 약 200건, 누수 시간당 약 740MB)"
+        },
+        {
+          "label": "요구",
+          "value": "감사 로그는 다음 달 시행이라 지금 빠져도 된다"
+        },
+        {
+          "label": "수정 배포",
+          "value": "코드 수정·검증까지 1일"
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "label": "감사 주간 · 로그 필수",
+      "conditions": [
+        {
+          "label": "트래픽",
+          "value": "감사 주간 업로드 2배 (누수 시간당 약 1,480MB)"
+        },
+        {
+          "label": "요구",
+          "value": "이번 주 외부 감사, 업로드 감사 로그가 빠지면 지적 사항"
+        },
+        {
+          "label": "수정 배포",
+          "value": "코드 수정·검증까지 1일"
+        }
+      ]
+    }
+  ],
+  "statLabels": [
+    "다음 종료까지",
+    "감사 로그",
+    "24시간 재시작",
+    "적용까지"
+  ],
+  "outcomes": [
+    {
+      "scenario": "A",
+      "option": "rollback",
+      "headline": "10분 만에 누수가 멈춘다. 감사 로그 기능은 빠지지만 이번 달은 요구가 없다.",
+      "short": "종료 없음 · 로그 없음 · 10분",
+      "stats": [
+        {
+          "value": "없음",
+          "tone": "ok"
+        },
+        {
+          "value": "없음 (요구 전)",
+          "tone": "neutral"
+        },
+        {
+          "value": "0회",
+          "tone": "ok"
+        },
+        {
+          "value": "10분",
+          "tone": "ok"
+        }
+      ],
+      "chart": {
+        "title": "적용 뒤 8시간 동안 02번 RSS",
+        "unit": "MB",
+        "xLabels": [
+          "+0h",
+          "+1h",
+          "+2h",
+          "+3h",
+          "+4h",
+          "+5h",
+          "+6h",
+          "+7h",
+          "+8h"
+        ],
+        "yMin": 0,
+        "yMax": 4200,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              1000,
+              1740,
+              2480,
+              3220,
+              1000,
+              1740,
+              2480,
+              3220,
+              1000
+            ]
+          },
+          {
+            "label": "이 선택",
+            "role": "current",
+            "values": [
+              1000,
+              1000,
+              1000,
+              1000,
+              1000,
+              1000,
+              1000,
+              1000,
+              1000
+            ]
+          }
+        ],
+        "thresholds": [
+          {
+            "value": 3933,
+            "label": "서버 메모리 4GB"
+          }
+        ]
+      },
+      "sequence": {
+        "t0": "09:00:00.000",
+        "lanes": [
+          {
+            "id": "client",
+            "label": "업로드 요청"
+          },
+          {
+            "id": "filter",
+            "label": "바디 로깅 필터"
+          },
+          {
+            "id": "direct",
+            "label": "다이렉트 메모리"
+          },
+          {
+            "id": "kernel",
+            "label": "커널"
+          },
+          {
+            "id": "systemd",
+            "label": "systemd"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "client",
+            "to": "filter",
+            "kind": "request",
+            "label": "업로드 요청 (v2.3.0, 필터 없음)"
+          },
+          {
+            "t": 40,
+            "from": "filter",
+            "to": "client",
+            "kind": "response",
+            "label": "200 OK · 다이렉트 버퍼 할당 없음"
+          }
+        ]
+      },
+      "gains": [
+        "가장 빠르고 확실하게 누수 경로가 사라진다.",
+        "이전 버전에서 검증된 상태로 돌아간다."
+      ],
+      "costs": [
+        "필터 기능이 빠진다.",
+        "원인 수정은 여전히 남는다."
+      ],
+      "fitsWhen": "새 기능이 지금 꼭 필요하지 않을 때."
+    },
+    {
+      "scenario": "A",
+      "option": "scale-up",
+      "headline": "8GB로 늘려 종료 간격이 약 9시간으로 늘어난다. 누수는 그대로라 하루 2~3번 재시작한다.",
+      "short": "9시간마다 종료 · 로그 유지 · 1시간",
+      "stats": [
+        {
+          "value": "약 9시간",
+          "tone": "warn"
+        },
+        {
+          "value": "유지",
+          "tone": "ok"
+        },
+        {
+          "value": "2~3회",
+          "tone": "warn"
+        },
+        {
+          "value": "1시간",
+          "tone": "neutral"
+        }
+      ],
+      "chart": {
+        "title": "적용 뒤 8시간 동안 02번 RSS",
+        "unit": "MB",
+        "xLabels": [
+          "+0h",
+          "+1h",
+          "+2h",
+          "+3h",
+          "+4h",
+          "+5h",
+          "+6h",
+          "+7h",
+          "+8h"
+        ],
+        "yMin": 0,
+        "yMax": 8400,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              1000,
+              1740,
+              2480,
+              3220,
+              1000,
+              1740,
+              2480,
+              3220,
+              1000
+            ]
+          },
+          {
+            "label": "이 선택",
+            "role": "current",
+            "values": [
+              1000,
+              1740,
+              2480,
+              3220,
+              3960,
+              4700,
+              5440,
+              6180,
+              6920
+            ]
+          }
+        ],
+        "thresholds": [
+          {
+            "value": 7900,
+            "label": "서버 메모리 8GB"
+          }
+        ]
+      },
+      "sequence": {
+        "t0": "09:00:00.000",
+        "lanes": [
+          {
+            "id": "client",
+            "label": "업로드 요청"
+          },
+          {
+            "id": "filter",
+            "label": "바디 로깅 필터"
+          },
+          {
+            "id": "direct",
+            "label": "다이렉트 메모리"
+          },
+          {
+            "id": "kernel",
+            "label": "커널"
+          },
+          {
+            "id": "systemd",
+            "label": "systemd"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "client",
+            "to": "filter",
+            "kind": "request",
+            "label": "업로드 요청"
+          },
+          {
+            "t": 2,
+            "from": "filter",
+            "to": "direct",
+            "kind": "request",
+            "label": "버퍼 복사, 해제 없음"
+          },
+          {
+            "t": 32400000,
+            "from": "kernel",
+            "to": "kernel",
+            "kind": "error",
+            "label": "약 9시간 뒤 8GB 소진 → OOM Kill"
+          }
+        ]
+      },
+      "gains": [
+        "감사 로그를 유지한 채 시간을 번다."
+      ],
+      "costs": [
+        "비용이 두 배.",
+        "누수는 그대로이고 언젠가 또 죽는다."
+      ],
+      "fitsWhen": "원인 수정까지 기능을 유지하며 버텨야 할 때."
+    },
+    {
+      "scenario": "A",
+      "option": "cap-direct",
+      "headline": "한도 512MB에 약 35분 만에 닿는다. 그 뒤 업로드 요청이 OutOfMemoryError로 실패하지만, 앱 로그에 원인이 남는다.",
+      "short": "35분 뒤 업로드 실패 · 10분",
+      "stats": [
+        {
+          "value": "프로세스는 유지",
+          "tone": "neutral"
+        },
+        {
+          "value": "실패 시 끊김",
+          "tone": "warn"
+        },
+        {
+          "value": "0회",
+          "tone": "ok"
+        },
+        {
+          "value": "10분",
+          "tone": "ok"
+        }
+      ],
+      "chart": {
+        "title": "적용 뒤 8시간 동안 02번 RSS",
+        "unit": "MB",
+        "xLabels": [
+          "+0h",
+          "+1h",
+          "+2h",
+          "+3h",
+          "+4h",
+          "+5h",
+          "+6h",
+          "+7h",
+          "+8h"
+        ],
+        "yMin": 0,
+        "yMax": 4200,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              1000,
+              1740,
+              2480,
+              3220,
+              1000,
+              1740,
+              2480,
+              3220,
+              1000
+            ]
+          },
+          {
+            "label": "이 선택",
+            "role": "current",
+            "values": [
+              1000,
+              1430,
+              1430,
+              1430,
+              1430,
+              1430,
+              1430,
+              1430,
+              1430
+            ]
+          }
+        ],
+        "thresholds": [
+          {
+            "value": 3933,
+            "label": "서버 메모리 4GB"
+          }
+        ]
+      },
+      "sequence": {
+        "t0": "09:00:00.000",
+        "lanes": [
+          {
+            "id": "client",
+            "label": "업로드 요청"
+          },
+          {
+            "id": "filter",
+            "label": "바디 로깅 필터"
+          },
+          {
+            "id": "direct",
+            "label": "다이렉트 메모리"
+          },
+          {
+            "id": "kernel",
+            "label": "커널"
+          },
+          {
+            "id": "systemd",
+            "label": "systemd"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "client",
+            "to": "filter",
+            "kind": "request",
+            "label": "업로드 요청"
+          },
+          {
+            "t": 2,
+            "from": "filter",
+            "to": "direct",
+            "kind": "request",
+            "label": "버퍼 복사"
+          },
+          {
+            "t": 2100000,
+            "from": "direct",
+            "to": "filter",
+            "kind": "error",
+            "label": "35분 뒤: OutOfMemoryError: Direct buffer memory"
+          },
+          {
+            "t": 2100010,
+            "from": "filter",
+            "to": "client",
+            "kind": "error",
+            "label": "500 — 업로드 실패, 앱 로그에 스택 남음"
+          }
+        ]
+      },
+      "gains": [
+        "조용한 SIGKILL이 앱 로그에 남는 오류로 바뀐다.",
+        "다른 API(잔액 조회 등)는 살아 있다."
+      ],
+      "costs": [
+        "업로드는 결국 실패한다.",
+        "누수 자체는 그대로."
+      ],
+      "fitsWhen": "원인을 아직 모를 때 증상을 드러내고 피해 범위를 좁히고 싶을 때."
+    },
+    {
+      "scenario": "A",
+      "option": "fix-release",
+      "headline": "수정 배포까지 하루 동안 약 8번 더 재시작하고, 배포 뒤에는 RSS가 평평해진다.",
+      "short": "하루 8회 재시작 뒤 해결 · 1일",
+      "stats": [
+        {
+          "value": "1일 동안 약 2.7시간마다",
+          "tone": "warn"
+        },
+        {
+          "value": "유지",
+          "tone": "ok"
+        },
+        {
+          "value": "약 8회",
+          "tone": "warn"
+        },
+        {
+          "value": "1일",
+          "tone": "neutral"
+        }
+      ],
+      "chart": {
+        "title": "적용 뒤 8시간 동안 02번 RSS",
+        "unit": "MB",
+        "xLabels": [
+          "+0h",
+          "+1h",
+          "+2h",
+          "+3h",
+          "+4h",
+          "+5h",
+          "+6h",
+          "+7h",
+          "+8h"
+        ],
+        "yMin": 0,
+        "yMax": 4200,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              1000,
+              1740,
+              2480,
+              3220,
+              1000,
+              1740,
+              2480,
+              3220,
+              1000
+            ]
+          },
+          {
+            "label": "이 선택",
+            "role": "current",
+            "values": [
+              1000,
+              1740,
+              2480,
+              3220,
+              1000,
+              1740,
+              2480,
+              3220,
+              1000
+            ]
+          }
+        ],
+        "thresholds": [
+          {
+            "value": 3933,
+            "label": "서버 메모리 4GB"
+          }
+        ]
+      },
+      "sequence": {
+        "t0": "09:00:00.000",
+        "lanes": [
+          {
+            "id": "client",
+            "label": "업로드 요청"
+          },
+          {
+            "id": "filter",
+            "label": "바디 로깅 필터"
+          },
+          {
+            "id": "direct",
+            "label": "다이렉트 메모리"
+          },
+          {
+            "id": "kernel",
+            "label": "커널"
+          },
+          {
+            "id": "systemd",
+            "label": "systemd"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "client",
+            "to": "filter",
+            "kind": "request",
+            "label": "업로드 요청 (수정본)"
+          },
+          {
+            "t": 2,
+            "from": "filter",
+            "to": "direct",
+            "kind": "request",
+            "label": "버퍼 복사"
+          },
+          {
+            "t": 30,
+            "from": "filter",
+            "to": "direct",
+            "kind": "commit",
+            "label": "finally에서 release() → 반환"
+          },
+          {
+            "t": 40,
+            "from": "filter",
+            "to": "client",
+            "kind": "response",
+            "label": "200 OK"
+          }
+        ]
+      },
+      "gains": [
+        "원인이 사라진다.",
+        "기능을 유지한다."
+      ],
+      "costs": [
+        "배포 전까지 재시작이 계속된다."
+      ],
+      "fitsWhen": "원인이 분명하고, 수정 전까지의 재시작을 다른 조치로 견딜 수 있을 때."
+    },
+    {
+      "scenario": "B",
+      "option": "rollback",
+      "headline": "누수는 멈추지만 감사 로그가 빠진다. 감사 주간에는 지적 사항이 된다.",
+      "short": "종료 없음 · 로그 없음(지적) · 10분",
+      "stats": [
+        {
+          "value": "없음",
+          "tone": "ok"
+        },
+        {
+          "value": "없음 → 감사 지적",
+          "tone": "warn"
+        },
+        {
+          "value": "0회",
+          "tone": "ok"
+        },
+        {
+          "value": "10분",
+          "tone": "neutral"
+        }
+      ],
+      "chart": {
+        "title": "적용 뒤 8시간 동안 02번 RSS",
+        "unit": "MB",
+        "xLabels": [
+          "+0h",
+          "+1h",
+          "+2h",
+          "+3h",
+          "+4h",
+          "+5h",
+          "+6h",
+          "+7h",
+          "+8h"
+        ],
+        "yMin": 0,
+        "yMax": 4200,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              1000,
+              2480,
+              1000,
+              2480,
+              1000,
+              2480,
+              1000,
+              2480,
+              1000
+            ]
+          },
+          {
+            "label": "이 선택",
+            "role": "current",
+            "values": [
+              1000,
+              1000,
+              1000,
+              1000,
+              1000,
+              1000,
+              1000,
+              1000,
+              1000
+            ]
+          }
+        ],
+        "thresholds": [
+          {
+            "value": 3933,
+            "label": "서버 메모리 4GB"
+          }
+        ]
+      },
+      "sequence": {
+        "t0": "09:00:00.000",
+        "lanes": [
+          {
+            "id": "client",
+            "label": "업로드 요청"
+          },
+          {
+            "id": "filter",
+            "label": "바디 로깅 필터"
+          },
+          {
+            "id": "direct",
+            "label": "다이렉트 메모리"
+          },
+          {
+            "id": "kernel",
+            "label": "커널"
+          },
+          {
+            "id": "systemd",
+            "label": "systemd"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "client",
+            "to": "filter",
+            "kind": "request",
+            "label": "업로드 요청 (필터 없음)"
+          },
+          {
+            "t": 40,
+            "from": "filter",
+            "to": "client",
+            "kind": "response",
+            "label": "200 OK · 감사 로그 없음"
+          }
+        ]
+      },
+      "gains": [
+        "서버는 안정된다."
+      ],
+      "costs": [
+        "필수 기능이 빠진다."
+      ],
+      "fitsWhen": "기능 요구가 없을 때만. 이 상황에는 맞지 않는다."
+    },
+    {
+      "scenario": "B",
+      "option": "scale-up",
+      "headline": "누수가 두 배라 8GB에서도 약 4.5시간마다 죽는다. 그래도 수정 배포까지 하루를 감사 로그와 함께 버틴다.",
+      "short": "4.5시간마다 종료 · 로그 유지 · 1시간",
+      "stats": [
+        {
+          "value": "약 4.5시간",
+          "tone": "warn"
+        },
+        {
+          "value": "유지",
+          "tone": "ok"
+        },
+        {
+          "value": "약 5회",
+          "tone": "warn"
+        },
+        {
+          "value": "1시간",
+          "tone": "neutral"
+        }
+      ],
+      "chart": {
+        "title": "적용 뒤 8시간 동안 02번 RSS",
+        "unit": "MB",
+        "xLabels": [
+          "+0h",
+          "+1h",
+          "+2h",
+          "+3h",
+          "+4h",
+          "+5h",
+          "+6h",
+          "+7h",
+          "+8h"
+        ],
+        "yMin": 0,
+        "yMax": 8400,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              1000,
+              2480,
+              1000,
+              2480,
+              1000,
+              2480,
+              1000,
+              2480,
+              1000
+            ]
+          },
+          {
+            "label": "이 선택",
+            "role": "current",
+            "values": [
+              1000,
+              2480,
+              3960,
+              5440,
+              6920,
+              1000,
+              2480,
+              3960,
+              5440
+            ]
+          }
+        ],
+        "thresholds": [
+          {
+            "value": 7900,
+            "label": "서버 메모리 8GB"
+          }
+        ]
+      },
+      "sequence": {
+        "t0": "09:00:00.000",
+        "lanes": [
+          {
+            "id": "client",
+            "label": "업로드 요청"
+          },
+          {
+            "id": "filter",
+            "label": "바디 로깅 필터"
+          },
+          {
+            "id": "direct",
+            "label": "다이렉트 메모리"
+          },
+          {
+            "id": "kernel",
+            "label": "커널"
+          },
+          {
+            "id": "systemd",
+            "label": "systemd"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "client",
+            "to": "filter",
+            "kind": "request",
+            "label": "업로드 요청 (2배)"
+          },
+          {
+            "t": 2,
+            "from": "filter",
+            "to": "direct",
+            "kind": "request",
+            "label": "버퍼 복사, 해제 없음"
+          },
+          {
+            "t": 16200000,
+            "from": "kernel",
+            "to": "kernel",
+            "kind": "error",
+            "label": "약 4.5시간 뒤 OOM Kill"
+          }
+        ]
+      },
+      "gains": [
+        "감사 로그를 유지한다.",
+        "재시작 간격이 4GB일 때보다 길다."
+      ],
+      "costs": [
+        "비용 증가, 재시작은 계속."
+      ],
+      "fitsWhen": "필수 기능을 유지하며 수정까지 시간을 벌어야 할 때."
+    },
+    {
+      "scenario": "B",
+      "option": "cap-direct",
+      "headline": "누수가 두 배라 약 17분 만에 한도에 닿고, 이후 업로드와 감사 로그가 함께 실패한다.",
+      "short": "17분 뒤 업로드·로그 실패 · 10분",
+      "stats": [
+        {
+          "value": "프로세스는 유지",
+          "tone": "neutral"
+        },
+        {
+          "value": "17분 뒤 실패",
+          "tone": "warn"
+        },
+        {
+          "value": "0회",
+          "tone": "ok"
+        },
+        {
+          "value": "10분",
+          "tone": "ok"
+        }
+      ],
+      "chart": {
+        "title": "적용 뒤 8시간 동안 02번 RSS",
+        "unit": "MB",
+        "xLabels": [
+          "+0h",
+          "+1h",
+          "+2h",
+          "+3h",
+          "+4h",
+          "+5h",
+          "+6h",
+          "+7h",
+          "+8h"
+        ],
+        "yMin": 0,
+        "yMax": 4200,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              1000,
+              2480,
+              1000,
+              2480,
+              1000,
+              2480,
+              1000,
+              2480,
+              1000
+            ]
+          },
+          {
+            "label": "이 선택",
+            "role": "current",
+            "values": [
+              1000,
+              1430,
+              1430,
+              1430,
+              1430,
+              1430,
+              1430,
+              1430,
+              1430
+            ]
+          }
+        ],
+        "thresholds": [
+          {
+            "value": 3933,
+            "label": "서버 메모리 4GB"
+          }
+        ]
+      },
+      "sequence": {
+        "t0": "09:00:00.000",
+        "lanes": [
+          {
+            "id": "client",
+            "label": "업로드 요청"
+          },
+          {
+            "id": "filter",
+            "label": "바디 로깅 필터"
+          },
+          {
+            "id": "direct",
+            "label": "다이렉트 메모리"
+          },
+          {
+            "id": "kernel",
+            "label": "커널"
+          },
+          {
+            "id": "systemd",
+            "label": "systemd"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "client",
+            "to": "filter",
+            "kind": "request",
+            "label": "업로드 요청 (2배)"
+          },
+          {
+            "t": 1020000,
+            "from": "direct",
+            "to": "filter",
+            "kind": "error",
+            "label": "17분 뒤: OutOfMemoryError: Direct buffer memory"
+          },
+          {
+            "t": 1020010,
+            "from": "filter",
+            "to": "client",
+            "kind": "error",
+            "label": "500 — 업로드·감사 로그 실패"
+          }
+        ]
+      },
+      "gains": [
+        "원인이 로그에 드러난다."
+      ],
+      "costs": [
+        "필수 기능이 빠르게 멈춘다."
+      ],
+      "fitsWhen": "기능 요구가 없고 진단이 급할 때. 이 상황에는 맞지 않는다."
+    },
+    {
+      "scenario": "B",
+      "option": "fix-release",
+      "headline": "내일 배포까지 4GB에서 약 1.7시간마다 죽어 하루 14번 재시작한다. 증설과 함께 쓰면 줄어든다.",
+      "short": "하루 14회 재시작 뒤 해결 · 1일",
+      "stats": [
+        {
+          "value": "1일 동안 약 1.7시간마다",
+          "tone": "warn"
+        },
+        {
+          "value": "유지 (재시작 순간 제외)",
+          "tone": "neutral"
+        },
+        {
+          "value": "약 14회",
+          "tone": "warn"
+        },
+        {
+          "value": "1일",
+          "tone": "neutral"
+        }
+      ],
+      "chart": {
+        "title": "적용 뒤 8시간 동안 02번 RSS",
+        "unit": "MB",
+        "xLabels": [
+          "+0h",
+          "+1h",
+          "+2h",
+          "+3h",
+          "+4h",
+          "+5h",
+          "+6h",
+          "+7h",
+          "+8h"
+        ],
+        "yMin": 0,
+        "yMax": 4200,
+        "series": [
+          {
+            "label": "아무것도 안 했을 때",
+            "role": "baseline",
+            "values": [
+              1000,
+              2480,
+              1000,
+              2480,
+              1000,
+              2480,
+              1000,
+              2480,
+              1000
+            ]
+          },
+          {
+            "label": "이 선택",
+            "role": "current",
+            "values": [
+              1000,
+              2480,
+              1000,
+              2480,
+              1000,
+              2480,
+              1000,
+              2480,
+              1000
+            ]
+          }
+        ],
+        "thresholds": [
+          {
+            "value": 3933,
+            "label": "서버 메모리 4GB"
+          }
+        ]
+      },
+      "sequence": {
+        "t0": "09:00:00.000",
+        "lanes": [
+          {
+            "id": "client",
+            "label": "업로드 요청"
+          },
+          {
+            "id": "filter",
+            "label": "바디 로깅 필터"
+          },
+          {
+            "id": "direct",
+            "label": "다이렉트 메모리"
+          },
+          {
+            "id": "kernel",
+            "label": "커널"
+          },
+          {
+            "id": "systemd",
+            "label": "systemd"
+          }
+        ],
+        "steps": [
+          {
+            "t": 0,
+            "from": "client",
+            "to": "filter",
+            "kind": "request",
+            "label": "업로드 요청 (수정본, 내일 배포)"
+          },
+          {
+            "t": 30,
+            "from": "filter",
+            "to": "direct",
+            "kind": "commit",
+            "label": "finally에서 release()"
+          },
+          {
+            "t": 40,
+            "from": "filter",
+            "to": "client",
+            "kind": "response",
+            "label": "200 OK"
+          }
+        ]
+      },
+      "gains": [
+        "원인이 사라진다."
+      ],
+      "costs": [
+        "배포 전 하루가 길다."
+      ],
+      "fitsWhen": "수정 전까지 버틸 다른 조치(증설)와 함께 쓸 때."
+    }
+  ],
+  "wrapup": {
+    "prompts": [
+      "같은 선택지가 A와 B에서 왜 다르게 끝났나? (기능 요구, 누수 속도)",
+      "'시간을 버는' 조치(증설)와 '원인을 없애는' 조치(수정)를 어떻게 이어 붙이나?",
+      "한도를 낮춰 '조용한 죽음'을 '시끄러운 오류'로 바꾸는 것은 언제 이득인가?"
+    ],
+    "notes": [
+      "실무에서는 롤백 또는 증설로 시간을 벌고, 수정 배포로 원인을 없애고, 한도를 서버 메모리에 맞춰 다음 누수를 빨리 드러내게 겹쳐 쓰는 경우가 많다."
+    ]
+  }
+}

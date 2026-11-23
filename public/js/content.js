@@ -70,18 +70,9 @@ export function loadAllTopics() {
 }
 
 export async function getCompetencyMeta() {
-  const [catalog, topics, incidentsById] = await Promise.all([
-    loadCatalog(),
-    loadAllTopics(),
-    loadAllAvailableIncidents(),
-  ]);
+  const [catalog, topics] = await Promise.all([loadCatalog(), loadAllTopics()]);
   return {
     topics: topics.map((t) => ({ id: t.id, domain: t.domain })),
-    incidents: Object.values(incidentsById).map((inc) => ({
-      id: inc.id,
-      primary: inc.domains?.primary,
-      secondary: inc.domains?.secondary || [],
-    })),
     rule: catalog.competency,
   };
 }

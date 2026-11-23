@@ -77,8 +77,6 @@
       "definition": "문제가 생긴 배포를 이전 버전으로 되돌리는 것."
     }
   ],
-  "relatedIncidents": [
-    "inc-003"
-  ],
+  "relatedIncidents": [],
   "sources": []
 }

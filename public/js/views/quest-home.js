@@ -1,11 +1,12 @@
 /**
- * Quest Home view (#/): Nod Coding inspired Bauhaus stage map + competency radar.
+ * Quest Home view (#/): experiential incidents + learn-based competency radar.
+ * Quest keeps only a progress record (new / in-progress / finished); no score or verdict.
  */
 import { loadAllAvailableIncidents, getCompetencyMeta } from '../content.js';
-import { loadState, resetState, getStageStatus, getLearnDoneIds } from '../store.js';
+import { loadState, resetState, getQuestStatus, getProgress, getLearnDoneIds, QUEST_STEPS } from '../store.js';
 import { computeCompetency } from '../competency.js';
 import { navigate } from '../router.js';
-import { el, clear, svgFromMarkup, lockIconSvg, checkIconSvg } from '../ui/dom.js';
+import { el, clear, svgFromMarkup, checkIconSvg } from '../ui/dom.js';
 import { renderRadar } from '../ui/radar.js';
 import { openConfirmSheet } from '../ui/sheet.js';
 
@@ -36,6 +37,14 @@ function createCurrentNodeAccent() {
   `);
 }
 
+const STEP_LABELS = {
+  briefing: '상황',
+  metrics: '지표 읽기',
+  cause: '흐름으로 원인',
+  options: '해결안',
+  outcome: '결과 돌려 보기',
+};
+
 export async function renderQuestHome(container, { catalog }) {
   const [incidentsById, compMeta] = await Promise.all([
     loadAllAvailableIncidents(),
@@ -47,108 +56,72 @@ export async function renderQuestHome(container, { catalog }) {
   function render() {
     clear(container);
     const state = loadState();
-    const scores = computeCompetency(
-      { learnDone: getLearnDoneIds(state), history: state.history },
-      compMeta,
-    );
+    const scores = computeCompetency({ learnDone: getLearnDoneIds(state) }, compMeta);
 
     const hero = el('section', { className: 'quest-hero' },
       el('div', { className: 'quest-hero-copy' },
         el('p', { className: 'quest-season-kicker' }, catalog.quest?.season || '시즌 1'),
-        el('h1', { className: 'quest-hero-title' }, '실제 장애를 보드 위에서 직접 추적하세요'),
-        el('p', { className: 'quest-hero-sub' }, '요청 흐름과 로그 줄에서 결정적 증거를 찾아 판정하고, 부족한 개념은 학습 모드에서 바로 채웁니다.'),
+        el('h1', { className: 'quest-hero-title' }, '지표를 읽고, 해결안을 직접 돌려 보세요'),
+        el('p', { className: 'quest-hero-sub' }, '정답을 맞히는 곳이 아닙니다. 선택지마다 무엇을 얻고 무엇을 내주는지, 상황이 바뀌면 결과가 어떻게 달라지는지 눈으로 확인합니다.'),
       ),
       el('div', { className: 'quest-hero-art-wrap' }, createBauhausHeroArt()),
     );
 
-    const stages = catalog.quest?.stages || [];
+    const stages = (catalog.quest?.stages || []).filter((s) => incidentsById[s.id]);
     const stageNodes = stages.map((stage, idx) => {
       const inc = incidentsById[stage.id];
-      const status = getStageStatus(stage, state.history);
+      const status = getQuestStatus(state, stage.id);
+      const prog = getProgress(state, stage.id);
       const num = String(idx + 1).padStart(2, '0');
-      const title = inc ? inc.title : (stage.title || stage.id);
-      const domainId = inc ? inc.domains?.primary : stage.domain;
+      const domainId = inc.domains?.primary;
       const domainLabel = domainMap.get(domainId)?.label || domainId || '';
-      const boardType = inc ? inc.board?.type : stage.board;
-      const boardLabel = catalog.boards?.[boardType] || boardType || '';
-      const isSolved = status === 'solved-independent' || status === 'solved-assisted';
-      const isCurrent = status === 'current';
-      const isLocked = status === 'locked';
+      const total = inc.scenarios.length * inc.decision.options.length;
 
-      const attempt = state.attempts?.[stage.id];
-      const hasInProgress = attempt && attempt.step !== 'briefing' && attempt.step !== 'result';
+      const badgeEl = status === 'finished'
+        ? el('div', { className: 'stage-circle is-solved', 'aria-hidden': 'true' }, checkIconSvg(22))
+        : el('div', { className: 'stage-circle is-current', 'aria-hidden': 'true' },
+            createCurrentNodeAccent(),
+            el('span', { className: 'stage-circle-num' }, num),
+          );
 
-      let badgeEl;
-      if (isSolved) {
-        badgeEl = el('div', { className: 'stage-circle is-solved', 'aria-hidden': 'true' }, checkIconSvg(22));
-      } else if (isCurrent) {
-        badgeEl = el('div', { className: 'stage-circle is-current', 'aria-hidden': 'true' },
-          createCurrentNodeAccent(),
-          el('span', { className: 'stage-circle-num' }, num),
-        );
-      } else {
-        badgeEl = el('div', { className: 'stage-circle is-locked', 'aria-hidden': 'true' }, lockIconSvg(18));
-      }
-
-      let actionEl = null;
-      if (isCurrent) {
-        actionEl = el('button', {
-          type: 'button',
-          className: 'btn btn-quest-primary stage-start-btn',
-          'data-testid': `stage-start-${stage.id}`,
-          onClick: () => navigate(`#/incident/${encodeURIComponent(stage.id)}`),
-        }, hasInProgress ? '이어서' : '시작하기');
-      } else if (isSolved) {
-        actionEl = el('button', {
-          type: 'button',
-          className: 'btn btn-quest-secondary stage-start-btn',
-          'data-testid': `stage-start-${stage.id}`,
-          onClick: () => {
-            if (attempt?.step === 'result') {
-              navigate(`#/incident/${encodeURIComponent(stage.id)}/result`);
-            } else {
-              navigate(`#/incident/${encodeURIComponent(stage.id)}`);
-            }
-          },
-        }, '다시 보기');
-      }
-
-      const statusText = status === 'solved-independent'
-        ? '독립 해결'
-        : status === 'solved-assisted'
-          ? '도움받아 해결'
-          : isCurrent
-            ? (hasInProgress ? '진행 중' : '도전 가능')
-            : '이전 사건을 해결하면 열립니다';
+      const statusText = status === 'finished'
+        ? '마침'
+        : status === 'in-progress'
+          ? `진행 중 · ${QUEST_STEPS.indexOf(prog.step) + 1}/${QUEST_STEPS.length} ${STEP_LABELS[prog.step]}`
+          : '시작 전';
 
       return el('li', {
-        className: `stage-item stage-status-${status} ${idx % 2 === 1 ? 'is-alt' : ''}`,
+        className: `stage-item stage-status-${status === 'finished' ? 'solved-independent' : 'current'}`,
         'data-testid': `stage-${stage.id}`,
         'data-status': status,
       },
-        el('div', { className: 'stage-node-col' },
-          badgeEl,
-          idx < stages.length - 1 ? el('span', { className: 'stage-connector', 'aria-hidden': 'true' }) : null,
-        ),
+        el('div', { className: 'stage-node-col' }, badgeEl),
         el('div', { className: 'stage-card' },
           el('div', { className: 'stage-card-top' },
             el('span', { className: 'stage-num-tag' }, `STAGE ${num}`),
             domainLabel ? el('span', { className: `domain-chip domain-${domainId}` }, domainLabel) : null,
-            boardLabel && !isLocked ? el('span', { className: 'board-chip' }, boardLabel) : null,
-            isSolved ? el('span', { className: `solved-pill is-${status}` }, statusText) : null,
+            el('span', { className: 'board-chip', 'data-testid': `stage-status-${stage.id}` }, statusText),
           ),
-          el('h2', { className: 'stage-title' }, title),
-          inc && !isLocked ? el('p', { className: 'stage-summary' }, inc.summary) : null,
-          isLocked ? el('p', { className: 'stage-lock-msg' }, statusText) : null,
-          actionEl ? el('div', { className: 'stage-actions' }, actionEl) : null,
+          el('h2', { className: 'stage-title' }, inc.title),
+          el('p', { className: 'stage-summary' }, inc.summary),
+          prog.explored.length
+            ? el('p', { className: 'stage-progress-note' }, `돌려 본 갈래 ${prog.explored.length} / ${total}`)
+            : null,
+          el('div', { className: 'stage-actions' },
+            el('button', {
+              type: 'button',
+              className: `btn ${status === 'finished' ? 'btn-quest-secondary' : 'btn-quest-primary'} stage-start-btn`,
+              'data-testid': `stage-start-${stage.id}`,
+              onClick: () => navigate(`#/incident/${encodeURIComponent(stage.id)}`),
+            }, status === 'new' ? '시작하기' : status === 'in-progress' ? '이어서' : '다시 보기'),
+          ),
         ),
       );
     });
 
-    const mapPanel = el('section', { className: 'quest-map-panel', 'data-panel': '', 'aria-label': '사건 단계 지도' },
+    const mapPanel = el('section', { className: 'quest-map-panel', 'data-panel': '', 'aria-label': '사건' },
       el('div', { className: 'section-head-row' },
-        el('h2', { className: 'section-heading' }, '사건 경로'),
-        el('span', { className: 'section-meta' }, `${stages.filter((s) => s.available !== false).length} / ${stages.length} 공개`),
+        el('h2', { className: 'section-heading' }, '사건'),
       ),
       el('ol', { className: 'stage-path' }, stageNodes),
     );
@@ -173,7 +146,7 @@ export async function renderQuestHome(container, { catalog }) {
         onClick: () => {
           openConfirmSheet({
             title: '학습·사건 기록을 모두 초기화할까요?',
-            description: '진행 중인 사건 시도, 해결 이력, 학습 완료 표시와 역량 점수가 모두 삭제됩니다.',
+            description: '사건 진행 기록과 학습 완료 표시, 역량 점수가 모두 삭제됩니다.',
             confirmLabel: '모두 초기화',
             cancelLabel: '취소',
             confirmTestId: 'reset-confirm',
@@ -187,13 +160,11 @@ export async function renderQuestHome(container, { catalog }) {
       }, '진행 기록 초기화'),
     );
 
-    const view = el('div', { className: 'quest-home', 'data-testid': 'quest-home' },
+    container.appendChild(el('div', { className: 'quest-home', 'data-testid': 'quest-home' },
       hero,
       el('div', { className: 'quest-home-grid' }, mapPanel, radarPanel),
       footer,
-    );
-
-    container.appendChild(view);
+    ));
   }
 
   render();

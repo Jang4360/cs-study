@@ -89,9 +89,7 @@
       "definition": "TLS Client Hello에 담아 보내는 접속 대상 호스트 이름. 한 IP에 여러 인증서가 있을 때 필요하다."
     }
   ],
-  "relatedIncidents": [
-    "inc-001"
-  ],
+  "relatedIncidents": [],
   "sources": [
     {
       "title": "RFC 9110 HTTP Semantics",

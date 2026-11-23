@@ -5,8 +5,9 @@ import {
   loadState,
   saveState,
   resetState,
-  createAttempt,
-  getStageStatus,
+  updateProgress,
+  getProgress,
+  getQuestStatus,
   toggleTopicDone,
   isTopicDone,
   getLearnDoneIds,
@@ -14,51 +15,50 @@ import {
 } from '../../public/js/store.js';
 import { resolveRequestPath, createAppServer } from '../../server/server.mjs';
 
-test('store: uses csq:v2 and works in memory when localStorage is absent', () => {
+test('store: uses csq:v2, keeps only a progress record, works in memory without localStorage', () => {
   assert.equal(STORAGE_KEY, 'csq:v2');
-  const s0 = resetState();
-  assert.equal(s0.version, 2);
-  assert.deepEqual(s0.history, []);
-  assert.deepEqual(s0.learn, { done: {} });
-
-  s0.history.push({ incidentId: 'inc-001', outcome: 'independent' });
-  s0.attempts['inc-001'] = createAttempt('ev01');
-  s0.attempts['inc-001'].board.clockIndex = 4;
-  saveState(s0);
-
-  const s1 = loadState();
-  assert.equal(s1.history.length, 1);
-  assert.equal(s1.attempts['inc-001'].board.clockIndex, 4);
-
-  const s2 = toggleTopicDone(s1, 'net-timeout');
-  assert.equal(isTopicDone(s2, 'net-timeout'), true);
-  assert.deepEqual(getLearnDoneIds(s2), ['net-timeout']);
-
-  const s3 = toggleTopicDone(s2, 'net-timeout');
-  assert.equal(isTopicDone(s3, 'net-timeout'), false);
-  assert.deepEqual(getLearnDoneIds(s3), []);
-
   resetState();
-  assert.equal(loadState().history.length, 0);
+  const s0 = loadState();
+  assert.deepEqual(s0.quest, {});
+  assert.equal(getQuestStatus(s0, 'inc-002'), 'new');
+
+  let p = updateProgress('inc-002', { step: 'outcome', scenario: 'A', option: 'unique', explore: 'A|unique' });
+  assert.equal(p.step, 'outcome');
+  assert.ok(p.startedAt);
+  p = updateProgress('inc-002', { explore: 'A|unique' });
+  p = updateProgress('inc-002', { explore: 'B|unique', compare: true });
+  assert.deepEqual(p.explored, ['A|unique', 'B|unique']);
+  assert.equal(getQuestStatus(loadState(), 'inc-002'), 'in-progress');
+  updateProgress('inc-002', { finishedAt: '2026-11-23T10:00:00.000Z' });
+  assert.equal(getQuestStatus(loadState(), 'inc-002'), 'finished');
+
+  // no score/verdict fields survive normalization
+  const keys = Object.keys(getProgress(loadState(), 'inc-002')).sort();
+  assert.deepEqual(keys, ['compare', 'explored', 'finishedAt', 'option', 'scenario', 'startedAt', 'step']);
+
+  const learned = toggleTopicDone(loadState(), 'net-timeout');
+  assert.equal(isTopicDone(learned, 'net-timeout'), true);
+  resetState();
+  assert.deepEqual(loadState().quest, {});
   assert.deepEqual(getLearnDoneIds(loadState()), []);
 });
 
-test('store: getStageStatus follows solved -> requires/available -> current/locked', () => {
-  const s1 = { id: 'inc-001', requires: [] };
-  const s2 = { id: 'inc-002', requires: ['inc-001'], available: false };
-  const s3 = { id: 'inc-003', requires: ['inc-001'] };
-
-  assert.equal(getStageStatus(s1, []), 'current');
-  assert.equal(getStageStatus(s2, []), 'locked');
-  assert.equal(getStageStatus(s3, []), 'locked');
-
-  const histAssisted = [{ incidentId: 'inc-001', outcome: 'assisted' }];
-  assert.equal(getStageStatus(s1, histAssisted), 'solved-assisted');
-  assert.equal(getStageStatus(s2, histAssisted), 'locked');
-  assert.equal(getStageStatus(s3, histAssisted), 'current');
-
-  const histBoth = [...histAssisted, { incidentId: 'inc-001', outcome: 'independent' }];
-  assert.equal(getStageStatus(s1, histBoth), 'solved-independent');
+test('store: old v0.3 data (attempts/history) is dropped, learn progress kept; bad values sanitized', () => {
+  const old = {
+    version: 2,
+    attempts: { 'inc-001': { step: 'result', hintLevel: 2 } },
+    history: [{ incidentId: 'inc-001', outcome: 'independent' }],
+    learn: { done: { 'net-timeout': '2026-11-20T00:00:00.000Z' } },
+    quest: { 'inc-002': { step: 'nope', explored: ['A|unique', 'bad key', 42], score: 9 } },
+  };
+  const s = saveState(old);
+  assert.equal(s.attempts, undefined);
+  assert.equal(s.history, undefined);
+  assert.deepEqual(getLearnDoneIds(s), ['net-timeout']);
+  assert.equal(s.quest['inc-002'].step, 'briefing');
+  assert.deepEqual(s.quest['inc-002'].explored, ['A|unique']);
+  assert.equal(s.quest['inc-002'].score, undefined);
+  resetState();
 });
 
 test('server: resolveRequestPath blocks traversal and bad encoding', () => {

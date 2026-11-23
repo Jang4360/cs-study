@@ -90,9 +90,7 @@
       "definition": "상대가 FIN을 보냈지만 내 쪽 애플리케이션이 아직 소켓을 닫지 않은 상태."
     }
   ],
-  "relatedIncidents": [
-    "inc-001"
-  ],
+  "relatedIncidents": [],
   "sources": [
     {
       "title": "RFC 9293 TCP",
