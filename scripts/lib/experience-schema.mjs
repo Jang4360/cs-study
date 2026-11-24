@@ -9,6 +9,9 @@
 const STEP_KINDS = new Set(['request', 'response', 'commit', 'error', 'timeout']);
 const SERIES_ROLES = new Set(['baseline', 'current', 'alt']);
 const STAT_TONES = new Set(['ok', 'warn', 'neutral']);
+const MARK_TYPES = new Set(['point', 'gap', 'threshold', 'span']);
+const MARK_TONES = new Set(['data', 'ok', 'problem']);
+const near = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -81,6 +84,84 @@ export function validateTimeseries(chart, ctx, errors) {
       }
     });
   }
+  if (chart.story !== undefined) validateStory(chart, series, n, `${ctx}.story`, errors);
+}
+
+/**
+ * chart.story = [{ caption, marks: [mark] }], shown one step at a time (1.5 s apart) after the lines are drawn.
+ * Every mark must point at real data: a point's value equals the series value at that index, a gap's value equals
+ * to - from at that index, a threshold mark names an existing threshold. Every threshold must appear in some step.
+ */
+function validateStory(chart, series, n, ctx, errors) {
+  if (!Array.isArray(chart.story) || chart.story.length < 2 || chart.story.length > 6) {
+    errors.push(`${ctx}: story must have 2..6 steps`);
+    return;
+  }
+  const byRole = new Map();
+  for (const s of series) {
+    if (byRole.has(s.role)) byRole.set(s.role, null); // ambiguous role
+    else byRole.set(s.role, s);
+  }
+  const thresholdValues = (chart.thresholds || []).filter(isObj).map((t) => t.value);
+  const used = new Set();
+  const idxOk = (i) => Number.isInteger(i) && i >= 0 && i < n;
+  // a gap end is a series role (value at the index) or a number that must be a threshold value
+  const endValue = (end, i, mctx) => {
+    if (typeof end === 'number') {
+      if (!thresholdValues.some((v) => near(v, end))) errors.push(`${mctx}: ${end} is not a threshold value`);
+      return end;
+    }
+    const s = byRole.get(end);
+    if (!s) {
+      errors.push(`${mctx}: series role "${end}" not found (or used by more than one series)`);
+      return null;
+    }
+    return s.values?.[i];
+  };
+  objects(chart.story, ctx, errors).forEach((st, si) => {
+    const sctx = `${ctx}[${si}]`;
+    if (!isNonEmptyString(st.caption)) errors.push(`${sctx}: caption is required`);
+    if (!Array.isArray(st.marks)) {
+      errors.push(`${sctx}: marks must be an array (may be empty)`);
+      return;
+    }
+    objects(st.marks, `${sctx}.marks`, errors).forEach((mk, mi) => {
+      const mctx = `${sctx}.marks[${mi}]`;
+      if (!MARK_TYPES.has(mk.type)) {
+        errors.push(`${mctx}: type must be one of ${[...MARK_TYPES].join('/')}`);
+        return;
+      }
+      if (mk.tone !== undefined && !MARK_TONES.has(mk.tone)) errors.push(`${mctx}: tone must be data/ok/problem`);
+      if (mk.type !== 'threshold' && !isNonEmptyString(mk.label)) errors.push(`${mctx}: label is required`);
+      if ((mk.type === 'point' || mk.type === 'gap') && typeof mk.value === 'number' && isNonEmptyString(mk.label)) {
+        const shown = [Math.abs(mk.value).toLocaleString('ko-KR', { maximumFractionDigits: 2 }), String(Math.abs(mk.value))];
+        if (!shown.some((t) => mk.label.includes(t))) errors.push(`${mctx}: label "${mk.label}" must show the value ${mk.value}`);
+      }
+      if (mk.type === 'point') {
+        if (!idxOk(mk.index)) return errors.push(`${mctx}: index ${mk.index} out of range`);
+        const s = byRole.get(mk.series);
+        if (!s) return errors.push(`${mctx}: series role "${mk.series}" not found (or used by more than one series)`);
+        if (typeof mk.value !== 'number' || !near(mk.value, s.values?.[mk.index])) {
+          errors.push(`${mctx}: value ${mk.value} does not match ${mk.series}[${mk.index}] = ${s.values?.[mk.index]}`);
+        }
+      } else if (mk.type === 'gap') {
+        if (!idxOk(mk.index)) return errors.push(`${mctx}: index ${mk.index} out of range`);
+        const a = endValue(mk.from, mk.index, mctx);
+        const b = endValue(mk.to, mk.index, mctx);
+        if (typeof a === 'number' && typeof b === 'number' && (typeof mk.value !== 'number' || !near(mk.value, b - a))) {
+          errors.push(`${mctx}: value ${mk.value} does not match to - from = ${b - a}`);
+        }
+      } else if (mk.type === 'threshold') {
+        if (!thresholdValues.some((v) => near(v, mk.value))) errors.push(`${mctx}: ${mk.value} is not one of the chart thresholds`);
+        used.add(mk.value);
+      } else if (mk.type === 'span') {
+        if (!idxOk(mk.from) || !idxOk(mk.to) || mk.from > mk.to) errors.push(`${mctx}: span from/to must be indexes with from <= to`);
+      }
+    });
+  });
+  for (const v of thresholdValues) {
+    if (![...used].some((u) => near(u, v))) errors.push(`${ctx}: threshold ${v} is never shown by a story step`);
+  }
 }
 
 export function validateSequence(seq, ctx, errors) {
@@ -116,9 +197,28 @@ export function validateSequence(seq, ctx, errors) {
     if (!STEP_KINDS.has(s.kind)) errors.push(`${sctx}: kind "${s.kind}" must be one of ${[...STEP_KINDS].join('/')}`);
     if (!isNonEmptyString(s.label)) errors.push(`${sctx}: label is required`);
   });
+  if (seq.parties !== undefined) {
+    // two lifelines: left = the side that sends the request, right = the side that answers.
+    // Steps between lanes of the same side are drawn as notes next to that side's lifeline.
+    const p = seq.parties;
+    const seen = new Map();
+    for (const side of ['left', 'right']) {
+      const ps = isObj(p) ? p[side] : null;
+      if (!isObj(ps) || !isNonEmptyString(ps.label) || !Array.isArray(ps.lanes) || ps.lanes.length === 0) {
+        errors.push(`${ctx}.parties.${side}: needs label and non-empty lanes`);
+        continue;
+      }
+      for (const id of ps.lanes) {
+        if (!laneIds.has(id)) errors.push(`${ctx}.parties.${side}: "${id}" is not a lane`);
+        else if (seen.has(id)) errors.push(`${ctx}.parties: lane "${id}" is on both sides`);
+        seen.set(id, side);
+      }
+    }
+    for (const id of laneIds) if (!seen.has(id)) errors.push(`${ctx}.parties: lane "${id}" is on neither side`);
+  }
 }
 
-export function validateExperience(inc, { domains, topics = null, ctx = 'incident' } = {}) {
+export function validateExperience(inc, { domains, topics = null, ctx = 'incident', requireMotion = false } = {}) {
   const errors = [];
   if (!isObj(inc)) return [`${ctx}: not an object`];
 
@@ -284,6 +384,19 @@ export function validateExperience(inc, { domains, topics = null, ctx = 'inciden
       const a = outcomes.find((o) => o.scenario === scenarioIds[0] && o.option === op);
       const z = outcomes.find((o) => o.scenario === scenarioIds[1] && o.option === op);
       if (a && z && a.headline === z.headline) errors.push(`${ctx}: option "${op}" has the same headline in both scenarios`);
+    }
+  }
+
+  // Published incidents use the explanatory motion (docs/intent/ui-calm-explanatory-motion.md):
+  // every chart has a story and every sequence has two lifelines. Drafts may omit them.
+  if (requireMotion) {
+    for (const [i, item] of (Array.isArray(m?.items) ? m.items : []).entries()) {
+      if (isObj(item?.chart) && item.chart.story === undefined) errors.push(`${ctx}.metrics.items[${i}].chart: story is required`);
+    }
+    if (isObj(c?.sequence) && c.sequence.parties === undefined) errors.push(`${ctx}.cause.sequence: parties is required`);
+    for (const [i, o] of outcomes.entries()) {
+      if (isObj(o.chart) && o.chart.story === undefined) errors.push(`${ctx}.outcomes[${i}].chart: story is required`);
+      if (isObj(o.sequence) && o.sequence.parties === undefined) errors.push(`${ctx}.outcomes[${i}].sequence: parties is required`);
     }
   }
 

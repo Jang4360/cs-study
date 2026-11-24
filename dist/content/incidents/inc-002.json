@@ -65,7 +65,7 @@
     }
   },
   "metrics": {
-    "intro": "대시보드에서 지표 네 개를 골라 어제 같은 시각과 겹쳐 본다. 답을 고르는 단계가 아니다. 지표마다 무엇을 뜻하고, 평소엔 어떻고, 벗어나면 무엇을 의심하는지 읽어 본다.",
+    "intro": "지표 네 개를 하나씩, 어제 같은 시각과 겹쳐 본다. 답을 고르는 단계가 아니다. 그래프에 설명이 하나씩 붙는 것을 따라 읽고, 좌우 화살표로 다음 지표로 넘어간다.",
     "window": "2026-11-24 14:00~15:00, 10분 단위 (가로축은 구간 시작 시각)",
     "items": [
       {
@@ -118,6 +118,67 @@
             {
               "value": 5000,
               "label": "우리 알람 기준 5초"
+            }
+          ],
+          "story": [
+            {
+              "caption": "회색 선은 어제 같은 시각, 파란 선은 오늘이다. 어제는 0.8초 안팎에서 평평하다.",
+              "marks": []
+            },
+            {
+              "caption": "14:10 구간부터 오늘 선이 어제와 벌어진다. 14:30 구간이 3,800ms로 가장 높다.",
+              "marks": [
+                {
+                  "type": "gap",
+                  "index": 3,
+                  "from": "baseline",
+                  "to": "current",
+                  "value": 2980,
+                  "label": "어제보다 +2,980ms"
+                },
+                {
+                  "type": "point",
+                  "series": "current",
+                  "index": 3,
+                  "value": 3800,
+                  "label": "3,800ms",
+                  "tone": "problem"
+                }
+              ]
+            },
+            {
+              "caption": "제휴사 A는 3초 안에 응답이 없으면 실패로 본다. 14:20·14:30·14:40 세 구간이 그 선을 넘었다.",
+              "marks": [
+                {
+                  "type": "threshold",
+                  "value": 3000,
+                  "tone": "problem"
+                },
+                {
+                  "type": "span",
+                  "from": 2,
+                  "to": 4,
+                  "label": "3초 초과",
+                  "tone": "problem"
+                }
+              ]
+            },
+            {
+              "caption": "우리 알람 기준은 5초다. 가장 높은 구간도 1,200ms 모자라 알람은 울리지 않았다.",
+              "marks": [
+                {
+                  "type": "threshold",
+                  "value": 5000
+                },
+                {
+                  "type": "gap",
+                  "index": 3,
+                  "from": "current",
+                  "to": 5000,
+                  "value": 1200,
+                  "label": "알람까지 1,200ms"
+                }
+              ]
             }
           ]
         },
@@ -173,6 +234,39 @@
               "value": 1,
               "label": "알람 기준 1%"
             }
+          ],
+          "story": [
+            {
+              "caption": "회색 선은 어제, 파란 선은 오늘이다. 두 선이 0.1% 근처에서 거의 겹친다.",
+              "marks": []
+            },
+            {
+              "caption": "오늘 가장 높은 값은 14:30 구간 0.12%다. 알람 기준 1%에 한참 못 미친다.",
+              "marks": [
+                {
+                  "type": "point",
+                  "series": "current",
+                  "index": 3,
+                  "value": 0.12,
+                  "label": "0.12%"
+                },
+                {
+                  "type": "threshold",
+                  "value": 1
+                }
+              ]
+            },
+            {
+              "caption": "제휴사가 3초에 끊은 요청도 서버에서는 200으로 끝났다. 그래서 재시도가 몰린 14:10~14:40에도 이 선은 움직이지 않는다.",
+              "marks": [
+                {
+                  "type": "span",
+                  "from": 1,
+                  "to": 4,
+                  "label": "재시도가 있던 구간"
+                }
+              ]
+            }
           ]
         },
         "meaning": "포인트 서버의 모든 API(지급, 잔액 조회, 내역 조회 등)에서 오류(5xx)로 응답한 요청의 비율. 서버 대시보드의 기본 지표다.",
@@ -222,7 +316,52 @@
               ]
             }
           ],
-          "thresholds": []
+          "thresholds": [],
+          "story": [
+            {
+              "caption": "회색 선은 어제다. 재시도가 한 건도 없어 바닥에 붙어 있다.",
+              "marks": []
+            },
+            {
+              "caption": "14:10 구간부터 같은 거래번호가 다시 들어온다. 14:30 구간 52건이 가장 많다.",
+              "marks": [
+                {
+                  "type": "point",
+                  "series": "current",
+                  "index": 1,
+                  "value": 14,
+                  "label": "14건"
+                },
+                {
+                  "type": "point",
+                  "series": "current",
+                  "index": 3,
+                  "value": 52,
+                  "label": "52건",
+                  "tone": "problem"
+                }
+              ]
+            },
+            {
+              "caption": "14:50 구간에 0으로 돌아왔다. 14:10~14:40 네 구간을 더하면 14 + 46 + 52 + 31 = 143건이다.",
+              "marks": [
+                {
+                  "type": "span",
+                  "from": 1,
+                  "to": 4,
+                  "label": "합 143건",
+                  "tone": "problem"
+                },
+                {
+                  "type": "point",
+                  "series": "current",
+                  "index": 5,
+                  "value": 0,
+                  "label": "0건"
+                }
+              ]
+            }
+          ]
         },
         "meaning": "같은 거래번호로 두 번째 이상 들어온 요청 수(게이트웨이 로그 기준, 첫 요청이 들어온 구간에 센다). 제휴사가 '응답을 못 받았다'고 판단했다는 신호다.",
         "normal": "0에 가깝다.",
@@ -283,7 +422,72 @@
               ]
             }
           ],
-          "thresholds": []
+          "thresholds": [],
+          "story": [
+            {
+              "caption": "회색 선은 어제 지급 건수, 파란 실선은 오늘 지급 건수, 파란 점선은 오늘 고유 거래번호 수다.",
+              "marks": []
+            },
+            {
+              "caption": "14:00 구간에는 두 파란 선이 2,010건에서 만난다. 거래 하나에 지급 하나다.",
+              "marks": [
+                {
+                  "type": "point",
+                  "series": "current",
+                  "index": 0,
+                  "value": 2010,
+                  "label": "2,010건",
+                  "tone": "ok"
+                }
+              ]
+            },
+            {
+              "caption": "14:10 구간부터 지급이 고유 거래번호보다 많아진다. 14:30 구간은 52건 차이다.",
+              "marks": [
+                {
+                  "type": "gap",
+                  "index": 3,
+                  "from": "alt",
+                  "to": "current",
+                  "value": 52,
+                  "label": "+52건",
+                  "tone": "problem"
+                }
+              ]
+            },
+            {
+              "caption": "네 구간의 차이 14 + 46 + 52 + 31을 더하면 143건. 재시도 수와 정확히 같다.",
+              "marks": [
+                {
+                  "type": "gap",
+                  "index": 1,
+                  "from": "alt",
+                  "to": "current",
+                  "value": 14,
+                  "label": "+14",
+                  "tone": "problem"
+                },
+                {
+                  "type": "gap",
+                  "index": 2,
+                  "from": "alt",
+                  "to": "current",
+                  "value": 46,
+                  "label": "+46",
+                  "tone": "problem"
+                },
+                {
+                  "type": "gap",
+                  "index": 4,
+                  "from": "alt",
+                  "to": "current",
+                  "value": 31,
+                  "label": "+31",
+                  "tone": "problem"
+                }
+              ]
+            }
+          ]
         },
         "meaning": "실제로 쌓인 지급 행 수(= DB 커밋 수)와, 제휴사가 보낸 서로 다른 거래의 수.",
         "normal": "두 값이 같다. 거래 하나에 지급 하나.",
@@ -297,7 +501,7 @@
     ]
   },
   "cause": {
-    "intro": "재시도된 거래 하나(PTX-20261124-7731, 5,000P)를 요청 흐름으로 따라간다. 재생을 누르면 순서대로 펼쳐진다.",
+    "intro": "재시도된 거래 하나(PTX-20261124-7731, 5,000P)를 따라간다. 왼쪽 세로선은 요청하는 제휴사 A, 오른쪽 세로선은 응답하는 우리 시스템이다. 둘 사이를 오가는 요청·응답이 화살표로 하나씩 생기고, 우리 시스템 안에서 일어난 일(DB 커밋, 알림 호출)은 오른쪽 선 옆 메모로 붙는다.",
     "sequence": {
       "t0": "14:23:05.000",
       "lanes": [
@@ -435,7 +639,24 @@
           "kind": "response",
           "label": "200 OK — 제휴사 기록: 재시도로 1회 성공"
         }
-      ]
+      ],
+      "parties": {
+        "left": {
+          "label": "제휴사 A (요청하는 쪽)",
+          "lanes": [
+            "partner"
+          ]
+        },
+        "right": {
+          "label": "우리 시스템 (응답하는 쪽)",
+          "lanes": [
+            "gw",
+            "server",
+            "db",
+            "notify"
+          ]
+        }
+      }
     },
     "takeaway": [
       "첫 요청은 커밋까지 끝났지만, 알림 서비스가 느려 응답이 3초를 넘겼다. 제휴사는 실패로 보고 같은 거래를 다시 보냈다.",
@@ -577,7 +798,39 @@
             ]
           }
         ],
-        "thresholds": []
+        "thresholds": [],
+        "story": [
+          {
+            "caption": "회색 선은 아무것도 안 했을 때, 파란 실선은 멱등키.",
+            "marks": []
+          },
+          {
+            "caption": "아무것도 안 했다면 지연 40분 동안 중복이 143건 쌓인다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "baseline",
+                "index": 3,
+                "value": 143,
+                "label": "143건",
+                "tone": "problem"
+              }
+            ]
+          },
+          {
+            "caption": "멱등키가 있으면 재시도는 저장된 첫 응답을 받는다. 중복은 끝까지 0건이다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "current",
+                "index": 3,
+                "value": 0,
+                "label": "0건",
+                "tone": "ok"
+              }
+            ]
+          }
+        ]
       },
       "sequence": {
         "t0": "14:23:05.000",
@@ -688,7 +941,24 @@
             "kind": "response",
             "label": "같은 200 · G-50211 — DB에는 가지 않음"
           }
-        ]
+        ],
+        "parties": {
+          "left": {
+            "label": "제휴사 A (요청하는 쪽)",
+            "lanes": [
+              "partner"
+            ]
+          },
+          "right": {
+            "label": "우리 시스템 (응답하는 쪽)",
+            "lanes": [
+              "server",
+              "keys",
+              "db",
+              "notify"
+            ]
+          }
+        }
       },
       "gains": [
         "중복 0. 재시도는 살려 둔 채 결과는 한 번만 반영된다.",
@@ -775,7 +1045,39 @@
             ]
           }
         ],
-        "thresholds": []
+        "thresholds": [],
+        "story": [
+          {
+            "caption": "회색 선은 아무것도 안 했을 때 중복, 파란 실선은 재시도 끄기 · 중복, 파란 점선은 재시도 끄기 · 사람이 확인할 건.",
+            "marks": []
+          },
+          {
+            "caption": "재시도가 없으니 중복은 0건이다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "current",
+                "index": 3,
+                "value": 0,
+                "label": "0건",
+                "tone": "ok"
+              }
+            ]
+          },
+          {
+            "caption": "대신 타임아웃 143건이 제휴사 쪽에 '실패'로 남아, 한 건씩 사람이 확인한다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "alt",
+                "index": 3,
+                "value": 143,
+                "label": "확인할 건 143",
+                "tone": "problem"
+              }
+            ]
+          }
+        ]
       },
       "sequence": {
         "t0": "14:23:05.000",
@@ -872,7 +1174,24 @@
             "kind": "response",
             "label": "\"지급됨(G-50211)\" 회신 — 이 일이 143번"
           }
-        ]
+        ],
+        "parties": {
+          "left": {
+            "label": "제휴사 A (요청하는 쪽)",
+            "lanes": [
+              "partner"
+            ]
+          },
+          "right": {
+            "label": "우리 쪽: 시스템·운영 담당 (응답하는 쪽)",
+            "lanes": [
+              "server",
+              "db",
+              "notify",
+              "ops"
+            ]
+          }
+        }
       },
       "gains": [
         "중복 0. 우리 쪽은 아무것도 바꾸지 않는다.",
@@ -957,7 +1276,39 @@
             ]
           }
         ],
-        "thresholds": []
+        "thresholds": [],
+        "story": [
+          {
+            "caption": "회색 선은 아무것도 안 했을 때 중복, 파란 실선은 유니크 제약 · 중복, 파란 점선은 유니크 제약 · 409 응답.",
+            "marks": []
+          },
+          {
+            "caption": "DB가 두 번째 INSERT를 거부해 중복은 0건이다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "current",
+                "index": 3,
+                "value": 0,
+                "label": "0건",
+                "tone": "ok"
+              }
+            ]
+          },
+          {
+            "caption": "재시도 143건은 409를 받는다. 제휴사가 409 해석을 바꾸기 전까지는 '실패'로 남는다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "alt",
+                "index": 3,
+                "value": 143,
+                "label": "409 응답 143",
+                "tone": "problem"
+              }
+            ]
+          }
+        ]
       },
       "sequence": {
         "t0": "14:23:05.000",
@@ -1057,7 +1408,23 @@
             "kind": "timeout",
             "label": "제휴사: 2xx가 아니니 '실패'로 기록 (지금 해석 그대로라면)"
           }
-        ]
+        ],
+        "parties": {
+          "left": {
+            "label": "제휴사 A (요청하는 쪽)",
+            "lanes": [
+              "partner"
+            ]
+          },
+          "right": {
+            "label": "우리 시스템 (응답하는 쪽)",
+            "lanes": [
+              "server",
+              "db",
+              "notify"
+            ]
+          }
+        }
       },
       "gains": [
         "중복 0. 재시도든 동시 요청이든 배치 재처리든, 어떤 경로로 들어와도 DB가 마지막에 막는다.",
@@ -1143,7 +1510,48 @@
             ]
           }
         ],
-        "thresholds": []
+        "thresholds": [],
+        "story": [
+          {
+            "caption": "회색 선은 아무것도 안 했을 때, 파란 실선은 사후 대사 · 중복 (막지 않음), 파란 점선은 그중 다음 날 회수 전에 사용됨.",
+            "marks": []
+          },
+          {
+            "caption": "지급 경로를 그대로 두니 중복 143건이 그대로 나간다. 파란 선이 회색 선과 겹친다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "current",
+                "index": 3,
+                "value": 143,
+                "label": "143건",
+                "tone": "problem"
+              }
+            ]
+          },
+          {
+            "caption": "다음 날 03:00 대사에서 모두 찾아 132건은 회수한다. 11건은 이미 써 버려 회수하지 못한다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "alt",
+                "index": 3,
+                "value": 11,
+                "label": "회수 못 함 11",
+                "tone": "problem"
+              },
+              {
+                "type": "gap",
+                "index": 3,
+                "from": "alt",
+                "to": "current",
+                "value": 132,
+                "label": "회수 132건",
+                "tone": "ok"
+              }
+            ]
+          }
+        ]
       },
       "sequence": {
         "t0": "14:23:05.000",
@@ -1236,7 +1644,23 @@
             "kind": "commit",
             "label": "G-50238 회수 (이미 썼다면 회수 실패 → 고객 안내)"
           }
-        ]
+        ],
+        "parties": {
+          "left": {
+            "label": "제휴사 A (요청하는 쪽)",
+            "lanes": [
+              "partner"
+            ]
+          },
+          "right": {
+            "label": "우리 시스템·대사 배치 (응답하는 쪽)",
+            "lanes": [
+              "server",
+              "db",
+              "batch"
+            ]
+          }
+        }
       },
       "gains": [
         "지급 경로를 건드리지 않아 위험한 배포가 없다.",
@@ -1312,7 +1736,38 @@
             ]
           }
         ],
-        "thresholds": []
+        "thresholds": [],
+        "story": [
+          {
+            "caption": "회색 선은 아무것도 안 했을 때, 파란 실선은 멱등키 (헤더 없음).",
+            "marks": []
+          },
+          {
+            "caption": "제휴사가 헤더를 보낼 수 없어 키 검사를 건너뛴다. 중복 2,400건, 파란 선이 회색 선과 그대로 겹친다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "current",
+                "index": 3,
+                "value": 2400,
+                "label": "2,400건",
+                "tone": "problem"
+              }
+            ]
+          },
+          {
+            "caption": "헤더는 배포 동결이 풀리는 3주 뒤에야 붙는다. 이벤트 지연 40분 내내 효과가 없다.",
+            "marks": [
+              {
+                "type": "span",
+                "from": 0,
+                "to": 3,
+                "label": "효과 없음",
+                "tone": "problem"
+              }
+            ]
+          }
+        ]
       },
       "sequence": {
         "t0": "14:23:05.000",
@@ -1391,7 +1846,23 @@
             "kind": "response",
             "label": "200 OK"
           }
-        ]
+        ],
+        "parties": {
+          "left": {
+            "label": "제휴사 A (요청하는 쪽)",
+            "lanes": [
+              "partner"
+            ]
+          },
+          "right": {
+            "label": "우리 시스템 (응답하는 쪽)",
+            "lanes": [
+              "server",
+              "keys",
+              "db"
+            ]
+          }
+        }
       },
       "gains": [
         "3주 뒤 제휴사가 헤더를 붙이면 그때부터는 A 상황과 같은 효과를 낸다."
@@ -1464,7 +1935,38 @@
             ]
           }
         ],
-        "thresholds": []
+        "thresholds": [],
+        "story": [
+          {
+            "caption": "회색 선은 아무것도 안 했을 때, 파란 실선은 재시도 끄기 (적용 못 함).",
+            "marks": []
+          },
+          {
+            "caption": "재시도 설정은 제휴사 쪽에 있어 3주 동안 바꿀 수 없다. 중복 2,400건이 그대로 쌓인다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "current",
+                "index": 3,
+                "value": 2400,
+                "label": "2,400건",
+                "tone": "problem"
+              }
+            ]
+          },
+          {
+            "caption": "이벤트 전에 반영되지 않은 조치는 효과가 없다.",
+            "marks": [
+              {
+                "type": "span",
+                "from": 0,
+                "to": 3,
+                "label": "적용 못 함",
+                "tone": "problem"
+              }
+            ]
+          }
+        ]
       },
       "sequence": {
         "t0": "14:23:05.000",
@@ -1525,7 +2027,22 @@
             "kind": "response",
             "label": "200 OK"
           }
-        ]
+        ],
+        "parties": {
+          "left": {
+            "label": "제휴사 A (요청하는 쪽)",
+            "lanes": [
+              "partner"
+            ]
+          },
+          "right": {
+            "label": "우리 시스템 (응답하는 쪽)",
+            "lanes": [
+              "server",
+              "db"
+            ]
+          }
+        }
       },
       "gains": [
         "3주 뒤 설정을 바꾸면 그때부터는 A 상황과 같은 효과(중복 0, 대신 확인 업무)를 낸다."
@@ -1609,7 +2126,39 @@
             ]
           }
         ],
-        "thresholds": []
+        "thresholds": [],
+        "story": [
+          {
+            "caption": "회색 선은 아무것도 안 했을 때 중복, 파란 실선은 유니크 제약 · 중복, 파란 점선은 유니크 제약 · 409 응답.",
+            "marks": []
+          },
+          {
+            "caption": "우리 쪽 변경만으로 이벤트 전에 적용된다. 중복은 0건이다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "current",
+                "index": 3,
+                "value": 0,
+                "label": "0건",
+                "tone": "ok"
+              }
+            ]
+          },
+          {
+            "caption": "재시도 2,400건은 409를 받아, 제휴사가 해석을 못 바꾸는 3주 동안 '실패'로 남는다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "alt",
+                "index": 3,
+                "value": 2400,
+                "label": "409 응답 2,400",
+                "tone": "problem"
+              }
+            ]
+          }
+        ]
       },
       "sequence": {
         "t0": "14:23:05.000",
@@ -1691,7 +2240,22 @@
             "kind": "timeout",
             "label": "제휴사: '실패'로 기록 (3주 동안 해석을 못 바꿈)"
           }
-        ]
+        ],
+        "parties": {
+          "left": {
+            "label": "제휴사 A (요청하는 쪽)",
+            "lanes": [
+              "partner"
+            ]
+          },
+          "right": {
+            "label": "우리 시스템 (응답하는 쪽)",
+            "lanes": [
+              "server",
+              "db"
+            ]
+          }
+        }
       },
       "gains": [
         "상대가 아무것도 못 바꿔도, 트래픽이 10배여도 돈은 한 번만 나간다.",
@@ -1776,7 +2340,48 @@
             ]
           }
         ],
-        "thresholds": []
+        "thresholds": [],
+        "story": [
+          {
+            "caption": "회색 선은 아무것도 안 했을 때, 파란 실선은 사후 대사 · 중복 (막지 않음), 파란 점선은 그중 다음 날 회수 전에 사용됨.",
+            "marks": []
+          },
+          {
+            "caption": "이벤트 트래픽 그대로 중복 2,400건이 나간다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "current",
+                "index": 3,
+                "value": 2400,
+                "label": "2,400건",
+                "tone": "problem"
+              }
+            ]
+          },
+          {
+            "caption": "다음 날 대사에서 2,210건은 회수하고, 190건은 이미 써 버려 회수하지 못한다.",
+            "marks": [
+              {
+                "type": "point",
+                "series": "alt",
+                "index": 3,
+                "value": 190,
+                "label": "회수 못 함 190",
+                "tone": "problem"
+              },
+              {
+                "type": "gap",
+                "index": 3,
+                "from": "alt",
+                "to": "current",
+                "value": 2210,
+                "label": "회수 2,210건",
+                "tone": "ok"
+              }
+            ]
+          }
+        ]
       },
       "sequence": {
         "t0": "14:23:05.000",
@@ -1869,7 +2474,23 @@
             "kind": "commit",
             "label": "회수 2,210건 성공 · 190건은 이미 사용됨 → 고객 안내"
           }
-        ]
+        ],
+        "parties": {
+          "left": {
+            "label": "제휴사 A (요청하는 쪽)",
+            "lanes": [
+              "partner"
+            ]
+          },
+          "right": {
+            "label": "우리 시스템·대사 배치 (응답하는 쪽)",
+            "lanes": [
+              "server",
+              "db",
+              "batch"
+            ]
+          }
+        }
       },
       "gains": [
         "이벤트 기간에 지급 경로를 전혀 건드리지 않는다. 배포 위험이 없다.",

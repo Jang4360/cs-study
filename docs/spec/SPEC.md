@@ -42,9 +42,7 @@ public/js/
   boards/request-flow.js  # 이번 버전 구현
   boards/sources.js       # 원본 자료(증거 줄 목록) — request-flow의 두 번째 탭에서도 재사용
 public/styles/
-  base.css                # 리셋, 공통 토큰(간격·반경·폰트 스택)
-  quest.css               # body[data-mode="quest"] 테마
-  learn.css               # body[data-mode="learn"] 테마
+  app.css                 # 단일 스타일시트: 라이트·다크 토큰(회색 + 파랑·초록·빨강), 모드별 배경 톤, 모든 화면
 ```
 
 **보드 인터페이스** (이후 terminal, pool, timeline, packet 보드를 같은 방식으로 추가한다):

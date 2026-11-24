@@ -1,6 +1,7 @@
 /**
  * Application entry point: loads catalog, renders global header shell, starts hash router.
  */
+import { startMotion } from './ui/motion.js';
 import { loadCatalog } from './content.js';
 import { startRouter } from './router.js';
 import { el, clear } from './ui/dom.js';
@@ -61,6 +62,7 @@ async function bootstrap() {
 
   clear(appRoot);
   appRoot.append(header, mainEl);
+  startMotion(appRoot);
 
   function syncNav(mode) {
     const isQuest = mode === 'quest';

@@ -201,7 +201,7 @@ async function main() {
     if (!inc) continue;
     if (inc.id !== stage.id) fail(`${stageCtx}: file id "${inc.id}" does not match stage id`);
     publishedIncidents.add(stage.id);
-    for (const e of validateExperience(inc, { domains: validDomains, topics: catalogTopicSet, ctx: `incident(${stage.file})` })) {
+    for (const e of validateExperience(inc, { domains: validDomains, topics: catalogTopicSet, ctx: `incident(${stage.file})`, requireMotion: true })) {
       fail(e);
     }
   }

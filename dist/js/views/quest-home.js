@@ -6,36 +6,9 @@ import { loadAllAvailableIncidents, getCompetencyMeta } from '../content.js';
 import { loadState, resetState, getQuestStatus, getProgress, getLearnDoneIds, QUEST_STEPS } from '../store.js';
 import { computeCompetency } from '../competency.js';
 import { navigate } from '../router.js';
-import { el, clear, svgFromMarkup, checkIconSvg } from '../ui/dom.js';
+import { el, clear, checkIconSvg } from '../ui/dom.js';
 import { renderRadar } from '../ui/radar.js';
 import { openConfirmSheet } from '../ui/sheet.js';
-
-function createBauhausHeroArt() {
-  return svgFromMarkup(`
-    <svg class="bauhaus-art" viewBox="0 0 360 120" aria-hidden="true">
-      <line x1="0" y1="60" x2="88" y2="60" stroke="currentColor" stroke-width="2" />
-      <circle cx="94" cy="60" r="5" fill="var(--q-bg)" stroke="currentColor" stroke-width="2" />
-      <line x1="272" y1="60" x2="360" y2="60" stroke="currentColor" stroke-width="2" />
-      <circle cx="266" cy="60" r="5" fill="var(--q-bg)" stroke="currentColor" stroke-width="2" />
-      <rect x="114" y="14" width="44" height="92" rx="22" fill="var(--q-blue)" />
-      <circle cx="136" cy="84" r="22" fill="var(--q-pink)" />
-      <rect x="162" y="14" width="84" height="44" rx="22" fill="var(--q-orange)" />
-      <circle cx="184" cy="36" r="22" fill="var(--q-yellow)" />
-      <rect x="162" y="62" width="84" height="44" rx="22" fill="var(--q-mint)" />
-      <circle cx="224" cy="84" r="22" fill="var(--q-ink)" />
-      <circle cx="224" cy="84" r="8" fill="var(--q-pink)" />
-    </svg>
-  `);
-}
-
-function createCurrentNodeAccent() {
-  return svgFromMarkup(`
-    <svg class="stage-node-ornament" viewBox="0 0 80 80" aria-hidden="true">
-      <circle cx="40" cy="40" r="36" fill="var(--q-yellow)" opacity="0.45" />
-      <path d="M40 4 A36 36 0 0 1 76 40 L40 40 Z" fill="var(--q-pink)" opacity="0.8" />
-    </svg>
-  `);
-}
 
 const STEP_LABELS = {
   briefing: '상황',
@@ -64,7 +37,6 @@ export async function renderQuestHome(container, { catalog }) {
         el('h1', { className: 'quest-hero-title' }, '지표를 읽고, 해결안을 직접 돌려 보세요'),
         el('p', { className: 'quest-hero-sub' }, '정답을 맞히는 곳이 아닙니다. 선택지마다 무엇을 얻고 무엇을 내주는지, 상황이 바뀌면 결과가 어떻게 달라지는지 눈으로 확인합니다.'),
       ),
-      el('div', { className: 'quest-hero-art-wrap' }, createBauhausHeroArt()),
     );
 
     const stages = (catalog.quest?.stages || []).filter((s) => incidentsById[s.id]);
@@ -80,7 +52,6 @@ export async function renderQuestHome(container, { catalog }) {
       const badgeEl = status === 'finished'
         ? el('div', { className: 'stage-circle is-solved', 'aria-hidden': 'true' }, checkIconSvg(22))
         : el('div', { className: 'stage-circle is-current', 'aria-hidden': 'true' },
-            createCurrentNodeAccent(),
             el('span', { className: 'stage-circle-num' }, num),
           );
 
@@ -110,7 +81,7 @@ export async function renderQuestHome(container, { catalog }) {
           el('div', { className: 'stage-actions' },
             el('button', {
               type: 'button',
-              className: `btn ${status === 'finished' ? 'btn-quest-secondary' : 'btn-quest-primary'} stage-start-btn`,
+              className: `btn ${status === 'finished' ? 'btn-secondary' : 'btn-primary'} stage-start-btn`,
               'data-testid': `stage-start-${stage.id}`,
               onClick: () => navigate(`#/incident/${encodeURIComponent(stage.id)}`),
             }, status === 'new' ? '시작하기' : status === 'in-progress' ? '이어서' : '다시 보기'),

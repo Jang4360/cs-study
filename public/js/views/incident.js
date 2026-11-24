@@ -7,7 +7,7 @@
 import { loadIncident, loadAllTopics } from '../content.js';
 import { loadState, getProgress, updateProgress } from '../store.js';
 import { el, clear } from '../ui/dom.js';
-import { renderTimeseries, formatNumber } from '../exp/timeseries.js';
+import { mountChart, formatNumber } from '../exp/timeseries.js';
 import { mountSequence } from '../exp/sequence.js';
 
 const STEPS = [
@@ -32,7 +32,7 @@ function countUp(node, target, suffix, timers) {
   const start = performance.now();
   const dur = 700;
   const tick = (now) => {
-    const p = Math.min(1, (now - start) / dur);
+    const p = Math.max(0, Math.min(1, (now - start) / dur));
     const eased = 1 - (1 - p) ** 3;
     node.textContent = `${formatNumber(Math.round(target * eased))}${suffix}`;
     if (p < 1) timers.push(requestAnimationFrame(tick));
@@ -49,7 +49,7 @@ export async function renderIncidentView(container, { catalog, route }) {
     clear(container);
     container.appendChild(el('div', { className: 'error-shell' },
       el('h1', null, '사건을 찾을 수 없습니다'),
-      el('a', { href: '#/', className: 'btn btn-quest-primary' }, '퀘스트 홈으로'),
+      el('a', { href: '#/', className: 'btn btn-primary' }, '퀘스트 홈으로'),
     ));
     return { destroy() {} };
   }
@@ -66,8 +66,16 @@ export async function renderIncidentView(container, { catalog, route }) {
   let mounted = []; // sequence handles
   let rafs = [];
   let metricsTakeawayOpen = false;
+  let metricIdx = 0; // which metric is on screen (one at a time)
   let causeTakeawayOpen = false;
   let wrapupOpen = Boolean(progress.finishedAt);
+
+  /** Mount an explanatory chart and register it for cleanup. */
+  function chart(spec, testId) {
+    const c = mountChart(spec, { testId });
+    mounted.push(c);
+    return c.element;
+  }
 
   function cleanupMounted() {
     for (const m of mounted) m.destroy();
@@ -117,7 +125,7 @@ export async function renderIncidentView(container, { catalog, route }) {
 
   function nextButton(label, testId, onClick) {
     return el('div', { className: 'exp-next-row' },
-      el('button', { type: 'button', className: 'btn btn-quest-primary', 'data-testid': testId, onClick }, label),
+      el('button', { type: 'button', className: 'btn btn-primary', 'data-testid': testId, onClick }, label),
     );
   }
 
@@ -179,38 +187,78 @@ export async function renderIncidentView(container, { catalog, route }) {
 
   function renderMetrics() {
     const m = inc.metrics;
-    const cards = m.items.map((item) => el('article', {
-      className: 'exp-card metric-card',
-      'data-panel': '',
-      'data-testid': `metric-${item.id}`,
-    },
-      el('div', { className: 'metric-head' },
-        el('span', { className: `metric-group${item.group === m.items[0].group ? '' : ' is-alt'}` }, item.group),
-        el('h3', { className: 'metric-title' }, item.label),
-      ),
-      renderTimeseries(item.chart, { testId: `metric-chart-${item.id}` }),
-      el('dl', { className: 'metric-guide' },
-        el('dt', null, '이 지표가 뜻하는 것'), el('dd', null, item.meaning),
-        el('dt', null, '정상 범위'), el('dd', null, item.normal),
-        el('dt', null, '벗어나면 의심할 것'), el('dd', null, item.ifAbnormal),
-      ),
-      el('details', { className: 'metric-reading', 'data-testid': `metric-reading-${item.id}` },
-        el('summary', null, '오늘은 어떻게 읽히나'),
-        el('p', null, item.reading),
-      ),
-    ));
+    const total = m.items.length;
+    const slot = el('div', { className: 'metric-slot' });
+    let current = null; // mounted chart of the metric on screen
+
+    const prevBtn = el('button', {
+      type: 'button', className: 'pager-btn', 'data-testid': 'metric-prev', 'aria-label': '이전 지표',
+      onClick: () => showMetric(metricIdx - 1),
+    }, '←');
+    const nextBtn = el('button', {
+      type: 'button', className: 'pager-btn', 'data-testid': 'metric-next', 'aria-label': '다음 지표',
+      onClick: () => showMetric(metricIdx + 1),
+    }, '→');
+    const pos = el('span', { className: 'pager-pos', 'data-testid': 'metric-pos', 'aria-live': 'polite' });
+    const dots = el('span', { className: 'pager-dots', 'aria-hidden': 'true' }, m.items.map(() => el('span', { className: 'pager-dot' })));
+    const pager = el('div', { className: 'pager', role: 'group', 'aria-label': '지표 넘기기' }, prevBtn, pos, dots, nextBtn);
+
+    function metricCard(item) {
+      return el('article', {
+        className: 'exp-card metric-card',
+        'data-panel': '',
+        'data-testid': `metric-${item.id}`,
+        'aria-roledescription': '지표',
+      },
+        el('div', { className: 'metric-head' },
+          el('span', { className: 'metric-group' }, item.group),
+          el('h3', { className: 'metric-title' }, item.label),
+        ),
+        chart(item.chart, `metric-chart-${item.id}`),
+        el('dl', { className: 'metric-guide' },
+          el('div', null, el('dt', null, '이 지표가 뜻하는 것'), el('dd', null, item.meaning)),
+          el('div', null, el('dt', null, '정상 범위'), el('dd', null, item.normal)),
+          el('div', null, el('dt', null, '벗어나면 의심할 것'), el('dd', null, item.ifAbnormal)),
+        ),
+        el('details', { className: 'metric-reading', 'data-testid': `metric-reading-${item.id}` },
+          el('summary', null, '오늘은 어떻게 읽히나 (한 문단 정리)'),
+          el('p', null, item.reading),
+        ),
+      );
+    }
+
+    function showMetric(i) {
+      const next = Math.max(0, Math.min(total - 1, i));
+      if (current && next === metricIdx && slot.firstChild) return;
+      metricIdx = next;
+      if (current) {
+        current.destroy();
+        mounted = mounted.filter((x) => x !== current);
+      }
+      clear(slot);
+      slot.appendChild(metricCard(m.items[metricIdx]));
+      current = mounted.at(-1);
+      pos.textContent = `${metricIdx + 1} / ${total}`;
+      [...dots.children].forEach((d, k) => d.classList.toggle('is-on', k === metricIdx));
+      prevBtn.disabled = metricIdx === 0;
+      nextBtn.disabled = metricIdx === total - 1;
+      // keep keyboard focus on a usable arrow
+      if (document.activeElement === prevBtn && prevBtn.disabled) nextBtn.focus();
+      if (document.activeElement === nextBtn && nextBtn.disabled) prevBtn.focus();
+      view.dataset.metric = m.items[metricIdx].id;
+    }
 
     const takeawayBox = () => el('div', { className: 'exp-takeaway', 'data-testid': 'metrics-takeaway', tabindex: '-1' },
       el('h3', null, '정리'),
       m.takeaway.map((t) => el('p', null, t)),
     );
-    // Swap in place (no full re-render) so opened <details> and charts stay as they are.
+    // Swap in place (no full re-render) so the metric on screen and its chart stay as they are.
     const takeaway = metricsTakeawayOpen
       ? takeawayBox()
       : el('div', { className: 'exp-next-row is-left' },
           el('button', {
             type: 'button',
-            className: 'btn btn-quest-secondary',
+            className: 'btn btn-secondary',
             'data-testid': 'metrics-takeaway-toggle',
             onClick: (ev) => {
               metricsTakeawayOpen = true;
@@ -218,19 +266,30 @@ export async function renderIncidentView(container, { catalog, route }) {
               ev.currentTarget.parentElement.replaceWith(box);
               box.focus();
             },
-          }, `지표 ${m.items.length}개를 다 봤다면: 정리 보기`),
+          }, `지표 ${total}개를 다 봤다면: 정리 보기`),
         );
 
-    return el('section', { className: 'exp-step-view', 'data-testid': 'metrics-view' },
+    const view = el('section', {
+      className: 'exp-step-view',
+      'data-testid': 'metrics-view',
+      onKeydown: (ev) => {
+        if (ev.target.closest('input, textarea, select, summary')) return;
+        if (ev.key === 'ArrowLeft') { ev.preventDefault(); showMetric(metricIdx - 1); }
+        if (ev.key === 'ArrowRight') { ev.preventDefault(); showMetric(metricIdx + 1); }
+      },
+    },
       el('div', { className: 'exp-intro' },
         el('h2', { className: 'exp-step-title' }, '지표 읽기'),
         el('p', null, m.intro),
         el('p', { className: 'exp-muted' }, m.window),
       ),
-      el('div', { className: 'metric-grid' }, cards),
+      pager,
+      slot,
       takeaway,
       nextButton('흐름으로 원인 확인 →', 'go-cause', () => go('cause')),
     );
+    showMetric(metricIdx);
+    return view;
   }
 
   // ---------- step 3: cause ----------
@@ -248,7 +307,6 @@ export async function renderIncidentView(container, { catalog, route }) {
     };
     const seq = mountSequence(c.sequence, {
       testId: 'cause-seq',
-      autoplay: !causeTakeawayOpen,
       onEnd: showTakeaway,
     });
     mounted.push(seq);
@@ -322,7 +380,7 @@ export async function renderIncidentView(container, { catalog, route }) {
   }
 
   function singleOutcome(outcome) {
-    const seq = mountSequence(outcome.sequence, { testId: 'outcome-seq', autoplay: true });
+    const seq = mountSequence(outcome.sequence, { testId: 'outcome-seq' });
     mounted.push(seq);
     return el('div', {
       className: 'outcome-body',
@@ -333,7 +391,7 @@ export async function renderIncidentView(container, { catalog, route }) {
       el('p', { className: 'outcome-headline', 'data-testid': 'outcome-headline' }, outcome.headline),
       statTiles(outcome, 'outcome'),
       el('div', { className: 'outcome-visuals' },
-        renderTimeseries(outcome.chart, { testId: 'outcome-chart' }),
+        el('div', { className: 'outcome-chart-wrap' }, chart(outcome.chart, 'outcome-chart')),
         el('div', { className: 'outcome-seq-wrap' },
           el('h3', { className: 'outcome-sub' }, '이 선택에서 흐름이 어떻게 바뀌나'),
           seq.element,
@@ -367,7 +425,7 @@ export async function renderIncidentView(container, { catalog, route }) {
           conditionsList(scn, true),
           el('p', { className: 'outcome-headline' }, oc.headline),
           statTiles(oc, `compare-${scn.id}`),
-          renderTimeseries(oc.chart, { testId: `compare-chart-${scn.id}` }),
+          chart(oc.chart, `compare-chart-${scn.id}`),
           el('p', { className: 'outcome-fits' }, el('strong', null, '이런 상황에 맞다 · '), oc.fitsWhen),
         );
       }),
@@ -416,7 +474,7 @@ export async function renderIncidentView(container, { catalog, route }) {
       return el('div', { className: 'exp-next-row' },
         el('button', {
           type: 'button',
-          className: 'btn btn-quest-primary',
+          className: 'btn btn-primary',
           'data-testid': 'finish-btn',
           onClick: (ev) => {
             wrapupOpen = true;

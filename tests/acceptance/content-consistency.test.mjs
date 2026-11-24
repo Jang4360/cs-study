@@ -136,3 +136,52 @@ test('validator: null entries are reported, not thrown', () => {
   assert.match(errs.join('\n'), /branch: must be an object/);
   assert.match(errs.join('\n'), /outcomes\[\d+\]: must be an object/);
 });
+
+test('explanatory motion: published inc-002 has a story on every chart and two lifelines on every flow', () => {
+  assert.deepEqual(validateExperience(inc, { domains, topics, ctx: 'inc-002', requireMotion: true }), []);
+  for (const m of inc.metrics.items) assert.ok(m.chart.story.length >= 2, m.id);
+  for (const o of inc.outcomes) assert.ok(o.chart.story && o.sequence.parties, `${o.scenario}|${o.option}`);
+  assert.deepEqual(inc.cause.sequence.parties.left.lanes, ['partner']);
+});
+
+test('explanatory motion: annotation numbers equal the data they point at (validator rejects drift)', () => {
+  const bad = structuredClone(inc);
+  const p99 = bad.metrics.items.find((m) => m.id === 'p99').chart.story;
+  p99[1].marks.find((k) => k.type === 'point').value = 3700; // data says 3800
+  p99[3].marks.find((k) => k.type === 'gap').value = 1100; // 5000 - 3800 = 1200
+  bad.outcomes[0].chart.story[1].marks[0].index = 9; // out of range
+  delete bad.outcomes[1].sequence.parties;
+  bad.cause.sequence.parties.right.lanes.pop(); // a lane on neither side
+  const errs = validateExperience(bad, { domains, topics, ctx: 'bad', requireMotion: true }).join('\n');
+  assert.match(errs, /value 3700 does not match current\[3\] = 3800/);
+  assert.match(errs, /value 1100 does not match to - from = 1200/);
+  assert.match(errs, /index 9 out of range/);
+  assert.match(errs, /sequence: parties is required/);
+  assert.match(errs, /is on neither side/);
+  // drafts may omit the motion fields
+  const draft = structuredClone(inc);
+  delete draft.metrics.items[0].chart.story;
+  assert.deepEqual(validateExperience(draft, { domains, topics, ctx: 'draft' }), []);
+});
+
+test('explanatory motion: the summed differences named in the grants caption are the real per-bucket gaps', () => {
+  const g = metric('grants-vs-unique');
+  const gaps = g.story.flatMap((s) => s.marks).filter((k) => k.type === 'gap').map((k) => k.value).sort((a, b) => a - b);
+  const real = series(g, 'current').map((v, i) => v - series(g, 'alt')[i]).filter((v) => v > 0).sort((a, b) => a - b);
+  assert.deepEqual(gaps, real);
+  assert.equal(sum(gaps), 143);
+  assert.match(g.story.at(-1).caption, /143건/);
+});
+
+test('explanatory motion: a label must show the number it points at; a gap to a threshold does not count as showing that threshold', () => {
+  const bad = structuredClone(inc);
+  const p99 = bad.metrics.items.find((m) => m.id === 'p99').chart.story;
+  p99[1].marks.find((k) => k.type === 'point').label = '가장 높음';
+  p99[2].marks = p99[2].marks.filter((k) => !(k.type === 'threshold' && k.value === 3000));
+  const errs = validateExperience(bad, { domains, topics, ctx: 'bad', requireMotion: true }).join('\n');
+  assert.match(errs, /label "가장 높음" must show the value 3800/);
+  assert.match(errs, /threshold 3000 is never shown/);
+  const bad2 = structuredClone(inc);
+  bad2.metrics.items.find((m) => m.id === 'p99').chart.story[3].marks = [{ type: 'gap', index: 3, from: 'current', to: 5000, value: 1200, label: '1,200' }];
+  assert.match(validateExperience(bad2, { domains, topics, ctx: 'bad2' }).join('\n'), /threshold 5000 is never shown/);
+});

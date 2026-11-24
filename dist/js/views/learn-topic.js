@@ -22,7 +22,7 @@ export async function renderLearnTopic(container, { catalog, route }) {
     container.appendChild(
       el('div', { className: 'error-shell' },
         el('h1', null, '주제를 찾을 수 없습니다'),
-        el('a', { href: '#/learn', className: 'btn btn-learn-primary' }, '학습 홈으로'),
+        el('a', { href: '#/learn', className: 'btn btn-primary' }, '학습 홈으로'),
       )
     );
     return { destroy() {} };
@@ -114,7 +114,7 @@ export async function renderLearnTopic(container, { catalog, route }) {
       const controls = el('div', { className: 'diagram-controls' },
         el('button', {
           type: 'button',
-          className: 'btn btn-learn-secondary btn-sm',
+          className: 'btn btn-secondary btn-sm',
           'data-testid': 'diagram-prev',
           disabled: activeStepIdx <= 0,
           onClick: () => {
@@ -126,7 +126,7 @@ export async function renderLearnTopic(container, { catalog, route }) {
         }, '← 이전 단계'),
         el('button', {
           type: 'button',
-          className: 'btn btn-learn-secondary btn-sm',
+          className: 'btn btn-secondary btn-sm',
           'data-testid': 'diagram-next',
           disabled: activeStepIdx >= steps.length - 1,
           onClick: () => {
@@ -266,7 +266,7 @@ export async function renderLearnTopic(container, { catalog, route }) {
     // Right metadata sidebar (renders above main on mobile via CSS)
     const completeBtn = el('button', {
       type: 'button',
-      className: `btn ${done ? 'btn-learn-done' : 'btn-learn-primary'} topic-complete-btn`,
+      className: `btn ${done ? 'btn-done' : 'btn-primary'} topic-complete-btn`,
       'data-testid': 'topic-complete',
       'data-done': String(done),
       onClick: () => {
@@ -323,7 +323,7 @@ export async function renderLearnTopic(container, { catalog, route }) {
     const bottomNav = el('nav', { className: 'topic-pager', 'aria-label': '이전 및 다음 주제' },
       el('button', {
         type: 'button',
-        className: 'btn btn-learn-secondary topic-pager-btn',
+        className: 'btn btn-secondary topic-pager-btn',
         'data-testid': 'topic-prev',
         disabled: !prevTopic,
         onClick: () => {
@@ -332,7 +332,7 @@ export async function renderLearnTopic(container, { catalog, route }) {
       }, prevTopic ? `← ${prevTopic.title}` : '← 이전 주제 없음'),
       el('button', {
         type: 'button',
-        className: 'btn btn-learn-secondary topic-pager-btn',
+        className: 'btn btn-secondary topic-pager-btn',
         'data-testid': 'topic-next',
         disabled: !nextTopic,
         onClick: () => {
