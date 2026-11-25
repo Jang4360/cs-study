@@ -69,6 +69,28 @@ export function loadAllTopics() {
   return allTopicsPromise;
 }
 
+// AI insights: content/insights/index.json lists only published (active) articles, in display order.
+let insightIndexPromise = null;
+const insightPromises = new Map();
+
+export function loadInsightIndex() {
+  if (!insightIndexPromise) {
+    insightIndexPromise = fetchJson('content/insights/index.json').then((idx) => (Array.isArray(idx?.items) ? idx.items : []));
+  }
+  return insightIndexPromise;
+}
+
+export async function loadInsight(id) {
+  if (!insightPromises.has(id)) {
+    insightPromises.set(id, (async () => {
+      const items = await loadInsightIndex();
+      if (!items.some((it) => it.id === id)) return null;
+      return fetchJson(`content/insights/${encodeURIComponent(id)}.json`);
+    })());
+  }
+  return insightPromises.get(id);
+}
+
 export async function getCompetencyMeta() {
   const [catalog, topics] = await Promise.all([loadCatalog(), loadAllTopics()]);
   return {

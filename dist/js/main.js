@@ -11,6 +11,8 @@ import { renderIncidentView } from './views/incident.js';
 import { renderLearnHome } from './views/learn-home.js';
 import { renderLearnCategory } from './views/learn-category.js';
 import { renderLearnTopic } from './views/learn-topic.js';
+import { renderAiHome } from './views/ai-home.js';
+import { renderAiArticle } from './views/ai-article.js';
 
 let currentCleanup = null;
 let renderSeq = 0;
@@ -45,6 +47,12 @@ async function bootstrap() {
     'data-testid': 'nav-learn',
   }, '학습');
 
+  const navAi = el('a', {
+    href: '#/ai',
+    className: 'global-nav-link',
+    'data-testid': 'nav-ai',
+  }, catalog.ai?.title || 'AI');
+
   const header = el('header', { className: 'global-header' },
     el('div', { className: 'global-header-inner' },
       el('a', { href: '#/', className: 'brand-mark' },
@@ -54,6 +62,7 @@ async function bootstrap() {
       el('nav', { className: 'global-nav', 'aria-label': '모드 전환' },
         navQuest,
         navLearn,
+        navAi,
       ),
     ),
   );
@@ -65,15 +74,11 @@ async function bootstrap() {
   startMotion(appRoot);
 
   function syncNav(mode) {
-    const isQuest = mode === 'quest';
-    navQuest.classList.toggle('is-active', isQuest);
-    navLearn.classList.toggle('is-active', !isQuest);
-    if (isQuest) {
-      navQuest.setAttribute('aria-current', 'page');
-      navLearn.removeAttribute('aria-current');
-    } else {
-      navLearn.setAttribute('aria-current', 'page');
-      navQuest.removeAttribute('aria-current');
+    for (const [m, link] of [['quest', navQuest], ['learn', navLearn], ['ai', navAi]]) {
+      const on = m === mode;
+      link.classList.toggle('is-active', on);
+      if (on) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
     }
   }
 
@@ -100,6 +105,10 @@ async function bootstrap() {
         handle = await renderLearnCategory(mainEl, { catalog, route });
       } else if (route.name === 'learn-topic') {
         handle = await renderLearnTopic(mainEl, { catalog, route });
+      } else if (route.name === 'ai-home') {
+        handle = await renderAiHome(mainEl, { catalog, route });
+      } else if (route.name === 'ai-article') {
+        handle = await renderAiArticle(mainEl, { catalog, route });
       } else {
         handle = await renderQuestHome(mainEl, { catalog, route });
       }

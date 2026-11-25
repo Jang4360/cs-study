@@ -1,15 +1,18 @@
 {
   "name": "cs-study",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node server/server.mjs",
     "validate": "node scripts/validate-content.mjs",
-    "test:unit": "timeout 60 node --test tests/acceptance/competency.test.mjs tests/acceptance/content-consistency.test.mjs tests/unit/*.test.mjs",
+    "test:unit": "timeout 120 node --test tests/acceptance/competency.test.mjs tests/acceptance/content-consistency.test.mjs tests/unit/*.test.mjs",
     "test:e2e": "timeout 600 npx playwright test -c tests/acceptance/playwright.config.cjs --reporter=line",
     "test": "npm run validate && npm run test:unit && npm run test:e2e",
-    "build": "node scripts/validate-content.mjs && node scripts/build-dist.mjs"
+    "build": "node scripts/validate-content.mjs && node scripts/build-dist.mjs",
+    "ai:batch": "node scripts/ai-batch.mjs",
+    "admin": "node server/admin.mjs",
+    "check:links": "node scripts/check-insight-links.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.49.1"

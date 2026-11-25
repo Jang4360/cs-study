@@ -56,5 +56,52 @@
       "os-jvm-memory",
       "infra-canary-rollback"
     ]
+  },
+  "ai": {
+    "title": "AI",
+    "subtitle": "원본 출처에서 AI 인사이트를 골라 한국어로 읽기 좋게 정리합니다. 모든 글은 1차 자료를 근거로 하고 원문 링크를 함께 둡니다.",
+    "tabs": [
+      {
+        "id": "insights",
+        "label": "인사이트"
+      },
+      {
+        "id": "guides",
+        "label": "사용 후기·가이드",
+        "status": "준비 중",
+        "description": "직접 써 본 도구의 후기와 가이드를 준비하고 있습니다."
+      }
+    ],
+    "tags": [
+      "Claude",
+      "Codex",
+      "Gemini",
+      "AX",
+      "에이전트",
+      "AI 활용"
+    ],
+    "labels": {
+      "empty": "아직 공개된 인사이트가 없습니다.",
+      "notFound": "인사이트를 찾을 수 없습니다",
+      "back": "인사이트 목록",
+      "sourceLink": "원문",
+      "sourceDate": "원문 날짜",
+      "createdAt": "정리한 날짜",
+      "noRelated": "아직 함께 볼 인사이트가 없습니다."
+    },
+    "sections": {
+      "summary": "3줄 요약",
+      "toc": "목차",
+      "whatWhy": "무엇이 나왔나 / 왜 중요한가",
+      "what": "무엇이 나왔나",
+      "why": "왜 중요한가",
+      "core": "핵심 내용",
+      "judgment": "판단: 언제 쓰고 언제 쓰지 말까",
+      "use": "쓸 때",
+      "avoid": "쓰지 말 때",
+      "pitfalls": "함정",
+      "sources": "출처",
+      "related": "함께 보면 좋은 인사이트"
+    }
   }
 }

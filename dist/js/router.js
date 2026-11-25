@@ -1,11 +1,14 @@
 /**
- * Hash router with mode synchronization (body[data-mode="quest" | "learn"]).
+ * Hash router with mode synchronization (body[data-mode="quest" | "learn" | "ai"]).
  * Routes:
  *   #/                        -> quest-home (quest)
  *   #/incident/:id            -> incident (quest, experiential format)
  *   #/learn                   -> learn-home (learn)
  *   #/learn/topic/:topicId    -> learn-topic (learn) [?from=:incidentId]
  *   #/learn/:domain           -> learn-category (learn)
+ *   #/ai                      -> ai-home (ai, insights tab)
+ *   #/ai/guides               -> ai-home (ai, guides tab — "준비 중")
+ *   #/ai/insights/:id         -> ai-article (ai)
  */
 
 function safeDecode(v) {
@@ -60,6 +63,14 @@ export function parseHash(rawHash = window.location.hash) {
       params: { domain: safeDecode(parts[1]) },
       query,
     };
+  }
+
+  if (parts[0] === 'ai') {
+    if (parts[1] === 'insights' && parts[2]) {
+      return { name: 'ai-article', mode: 'ai', params: { id: safeDecode(parts[2]) }, query };
+    }
+    const tab = parts[1] === 'guides' ? 'guides' : 'insights';
+    return { name: 'ai-home', mode: 'ai', params: { tab }, query };
   }
 
   return { name: 'quest-home', mode: 'quest', params: {}, query };

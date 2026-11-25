@@ -2,6 +2,7 @@ import { readFile, access, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateExperience } from './lib/experience-schema.mjs';
+import { validateInsight, toIndexItem } from './lib/insight-schema.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -228,7 +229,53 @@ async function main() {
     }
   }
 
+  await validateInsights(catalog);
+
   reportAndExit();
+}
+
+// AI insights (docs/intent/ai-insights.md): content/insights/ holds only active, published articles.
+// index.json lists them in display order; every file must be listed (inactive or pending drafts stay outside content/).
+async function validateInsights(catalog) {
+  const ai = catalog.ai;
+  if (!ai || !Array.isArray(ai.tabs) || !Array.isArray(ai.tags) || !ai.sections || !ai.labels) {
+    fail('catalog.json: ai needs tabs, tags, sections, labels');
+    return;
+  }
+  const tags = new Set(ai.tags);
+  const index = await readJson('insights/index.json');
+  if (!index) return;
+  if (!Array.isArray(index.items)) {
+    fail('content/insights/index.json: items must be an array');
+    return;
+  }
+  const ids = index.items.map((it) => it?.id);
+  if (new Set(ids).size !== ids.length) fail('content/insights/index.json: duplicate ids');
+  const listed = new Set(ids);
+  let files = [];
+  try {
+    files = (await readdir(path.join(CONTENT_DIR, 'insights'))).filter((f) => f !== 'index.json');
+  } catch {
+    files = [];
+  }
+  for (const f of files) {
+    if (!f.endsWith('.json') || !listed.has(f.slice(0, -5))) {
+      fail(`content/insights/${f} is not listed in index.json (inactive or draft articles must stay outside content/)`);
+    }
+  }
+  for (const item of index.items) {
+    const ctx = `insight(${item?.id || '?'})`;
+    const art = await readJson(`insights/${item.id}.json`);
+    if (!art) continue;
+    if (art.id !== item.id) fail(`${ctx}: file id "${art.id}" does not match index`);
+    for (const e of validateInsight(art, { tags, published: true, ctx })) fail(e);
+    for (const r of art.related || []) if (!listed.has(r)) fail(`${ctx}: related "${r}" is not a published insight`);
+    try {
+      if (JSON.stringify(toIndexItem(art)) !== JSON.stringify(item)) fail(`${ctx}: index.json card is out of date with the article file`);
+    } catch {
+      // already reported by validateInsight
+    }
+  }
 }
 
 function reportAndExit() {

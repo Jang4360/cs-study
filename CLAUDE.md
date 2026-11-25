@@ -1,7 +1,7 @@
-1. 콘텐츠: content/(웹에 그대로 공개되는 완성본: catalog.json · incidents/ · topics/) · 사건 초안·문제지·교차검증 기록은 docs/incidents-wip/<사건 id>/(비공개)
+1. 콘텐츠: content/(웹에 그대로 공개되는 완성본: catalog.json · incidents/ · topics/ · insights/=활성 AI 글만) · 사건 초안·문제지·교차검증 기록은 docs/incidents-wip/<사건 id>/(비공개)
 2. 문서: docs/decisions.md(확정 결정 — 먼저 읽기) · docs/spec/SPEC.md(구현 명세, 퀘스트는 experience-format.md) · docs/research/(CASES.md 사례 조사, design/ 레퍼런스) · docs/playbooks/(반복 절차) · docs/intent/(인터뷰 결과)
-3. 코드: public/(화면, js/exp/ 설명형 차트·시퀀스, styles/app.css 라이트·다크 단일 테마) · server/server.mjs(정적 서버) · tests/acceptance/(수용 테스트) · scripts/validate-content.mjs(+ lib/experience-schema.mjs) · deploy/(OCI-2 배포)
-4. 실행: 미리보기 http://100.111.173.69:8790 (OCI-1, 저장소를 실시간 서빙) · 배포: `npm run build`로 dist/ 갱신·커밋 → main push → OCI-2가 2분 안에 받아 dist/ 서비스(deploy/README.md) · 테스트 `npm test`
+3. 코드: public/(화면, js/exp/ 설명형 차트·시퀀스, styles/app.css 라이트·다크 단일 테마) · server/server.mjs(정적 서버) · AI 인사이트: server/admin.mjs + admin/(관리자, OCI-1 전용) · server/ai/(수집·생성·공개) · scripts/ai-batch.mjs(매일 배치) · tests/acceptance/(수용 테스트) · scripts/validate-content.mjs(+ lib/experience-schema.mjs) · deploy/(OCI-2 배포)
+4. 실행: 미리보기 http://100.111.173.69:8790 (OCI-1, 저장소를 실시간 서빙) · 배포: `npm run build`로 dist/ 갱신·커밋 → main push → OCI-2가 2분 안에 받아 dist/ 서비스(deploy/README.md) · 테스트 `npm test` · AI 배치·관리자는 deploy/ai-insights/README.md(cron, 비공개 데이터는 저장소 밖)
 5. 작업 방식: 전역 규칙(인터뷰 → intent → Claude 구현·테스트 → NEON 읽기 전용 검수) · 새 사건은 docs/spec/experience-format.md 절차(초안 → 형식 검사 → 수치 정합성 검토) 후 content/ 반영
 
 # cs-study — 사건 기반 CS 학습 웹앱 (인시던트 랩, 가칭)
