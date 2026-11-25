@@ -1,5 +1,6 @@
 // Acceptance tests owned by Claude. NEON must not edit this file.
 // AI tab — insights (docs/intent/ai-insights.md). Success (b) (c) (d) (e) + light/dark, mobile, contrast.
+// Article types (docs/intent/ai-insights-sources-formats.md): AI-F (Success b: type dropdown), AI-G / AI-H (Success c: formats).
 // Admin tests run a throwaway admin server (helpers/admin-fixture.cjs): fake generator, temp data dir, file-only publish.
 // Run: timeout 600 npx playwright test -c tests/acceptance/playwright.config.cjs --reporter=line
 const { test, expect } = require('@playwright/test');
@@ -7,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { startAdmin, article, notification } = require('./helpers/admin-fixture.cjs');
 const { auditScreen } = require('./helpers/audit.cjs');
+const { samples, ORDER } = require('./helpers/insight-types.cjs');
 
 const T = (page, id) => page.getByTestId(id);
 const ROOT = path.resolve(__dirname, '../..');
@@ -390,4 +392,165 @@ test('AI-E. light & dark, phone width without horizontal scroll, contrast and ac
     await audit('admin edit');
     await dctx.close();
   }
+});
+
+const TYPES = CATALOG.ai.types;
+const typeLabel = (id) => TYPES.find((t) => t.id === id).label;
+
+test('AI-F. candidate dialog: AI type shown as a tag, dropdown changes it, [완료] generates in the chosen format; bundles list every source (Success b)', async ({ page }) => {
+  const n = notification('2026-11-27', 3);
+  const src = (i) => ({ id: 'claude-help-release-notes', name: 'Claude 도움말 센터 릴리스 노트', role: 'feature', url: `https://support.claude.com/en/articles/12138966-release-notes#2026-11-2${i}`, title: `Claude 릴리스 노트 — November 2${i}, 2026` });
+  n.candidates[0] = { ...n.candidates[0], type: 'features', title: 'Claude 신기능 3가지', source: src(4), sources: [src(4), src(2), src(0)], content: 'Monthly recap\n/usage\nInstall as app' };
+  n.candidates[1] = { ...n.candidates[1], type: 'guide', title: '새 MCP 도구', content: 'Install it:\nnpx demo-mcp init\nThen run it.' };
+  n.candidates[2] = { ...n.candidates[2], type: 'insight', title: '에이전트 설계 개념' };
+  admin = await startAdmin({ port: port++, notifications: [n] });
+  await page.goto(`${admin.url}/admin/`);
+  await T(page, 'bell').click();
+  await T(page, 'notif-card-2026-11-27').click();
+  await expect(T(page, 'candidate-modal')).toBeVisible();
+  // AI's type as a tag, with the dropdown set to the same type
+  await expect(T(page, 'candidate-type-tag-c1')).toHaveText(typeLabel('features'));
+  await expect(T(page, 'candidate-type-tag-c2')).toHaveText(typeLabel('guide'));
+  await expect(T(page, 'candidate-type-tag-c3')).toHaveText(typeLabel('insight'));
+  await expect(T(page, 'candidate-type-c2')).toHaveValue('guide');
+  expect(await T(page, 'candidate-type-c1').locator('option').allTextContents()).toEqual(TYPES.map((t) => t.label));
+  // a bundle lists all of its originals
+  await expect(T(page, 'candidate-c1').locator('.cand-source a')).toHaveCount(3);
+  await expect(T(page, 'candidate-c1').locator('.cand-source')).toContainText('출처 3개');
+  // change c3 insight -> compare, c2 stays guide; the tag follows the dropdown
+  await T(page, 'candidate-type-c3').selectOption('compare');
+  await expect(T(page, 'candidate-type-tag-c3')).toHaveText(typeLabel('compare'));
+  for (const id of ['c1', 'c2', 'c3']) await T(page, `candidate-check-${id}`).check();
+  await T(page, 'candidate-done').click();
+  await expect(T(page, 'admin-notice')).toContainText('3편');
+  const arts = Object.fromEntries(admin.listArticles().map((id) => admin.readArticle(id)).map((a) => [a.candidate.id, a]));
+  expect(arts.c1.type).toBe('features');
+  expect(arts.c1.sources.map((x) => x.url)).toEqual([src(4).url, src(2).url, src(0).url]);
+  expect(arts.c1.features.length).toBe(3);
+  expect(arts.c2.type).toBe('guide');
+  expect(arts.c2.setup[0].code).toBe('npx demo-mcp init');
+  expect(arts.c2.setup[1].code).toBeUndefined(); // the fake's invented command is dropped
+  expect(arts.c3.type).toBe('compare');
+  expect(arts.c3.table.tools.length).toBeGreaterThan(1);
+  expect(arts.c3.core).toBeUndefined();
+  // the admin cards show the type tag; the generated guide opens in its own format
+  await expect(T(page, `admin-card-${arts.c3.id}`).getByTestId('insight-type')).toHaveText(new RegExp(typeLabel('compare')));
+  await T(page, `admin-open-${arts.c2.id}`).click();
+  await expect(T(page, 'insight-article')).toHaveAttribute('data-type', 'guide');
+  expect(await page.$$eval('.insight-main [data-section]', (els) => els.map((e) => e.dataset.section)))
+    .toEqual(['summary', 'audience', 'intro', 'setup', 'prompts', 'pricing', 'cautions', 'sources', 'related']);
+});
+
+test('AI-G. each of the four types renders its sections in the fixed order; type tag on cards and article top; official-docs note on guide/features (Success c)', async ({ page }) => {
+  const ids = { guide: 'ins-20261120-aaaa01', features: 'ins-20261120-bbbb02', compare: 'ins-20261120-cccc03', insight: 'ins-20261120-dddd04' };
+  const legacy = article('ins-20261120-eeee05', { title: '유형 없는 옛 글' }); // made before types: counts as insight
+  admin = await startAdmin({
+    port: port++,
+    articles: [...Object.entries(ids).map(([t, id]) => ({ ...samples[t](id), status: 'active', review: 'done' })), legacy],
+    order: [...Object.values(ids), legacy.id],
+  });
+  const r = await page.request.post(`${admin.url}/api/admin/publish`, { data: {}, headers: { 'Content-Type': 'application/json' } });
+  expect(r.status()).toBe(200);
+  // published files pass the same format check as validate-content
+  for (const [t, id] of Object.entries(ids)) expect(JSON.parse(fs.readFileSync(path.join(admin.content, 'insights', `${id}.json`), 'utf8')).type).toBe(t);
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto(`${admin.url}/index.html#/ai`);
+  for (const [t, id] of Object.entries(ids)) {
+    const tag = T(page, `insight-card-${id}`).getByTestId('insight-type');
+    await expect(tag).toHaveAttribute('data-type', t);
+    await expect(tag).toContainText(typeLabel(t));
+  }
+  await expect(T(page, `insight-card-${legacy.id}`).getByTestId('insight-type')).toHaveAttribute('data-type', 'insight');
+  const S = CATALOG.ai.sections;
+  for (const [t, id] of Object.entries(ids)) {
+    await page.goto(`${admin.url}/index.html#/ai/insights/${id}`);
+    await expect(T(page, 'insight-article')).toHaveAttribute('data-type', t);
+    await expect(page.locator('.insight-hero').getByTestId('insight-type')).toContainText(typeLabel(t));
+    const order = await page.$$eval('.insight-main [data-section]', (els) => els.map((e) => e.dataset.section));
+    expect(order, t).toEqual(ORDER[t]);
+    expect(order, t).toEqual(TYPES.find((x) => x.id === t).sections);
+    expect(await page.$$eval('.insight-main .insight-section-title', (els) => els.map((e) => e.textContent)), t).toEqual(ORDER[t].map((k) => S[k]));
+    expect(await page.$$eval('.insight-toc-link.level-1', (els) => els.map((e) => e.textContent)), t).toEqual(ORDER[t].map((k) => S[k]));
+    await expect(T(page, 'insight-summary3').locator('li')).toHaveCount(3);
+    if (t === 'guide' || t === 'features') await expect(T(page, 'insight-official-note')).toHaveText(CATALOG.ai.labels.officialNote);
+    else await expect(T(page, 'insight-official-note')).toHaveCount(0);
+  }
+  // guide: commands as code blocks, in step order
+  await page.goto(`${admin.url}/index.html#/ai/insights/${ids.guide}`);
+  await expect(T(page, 'insight-setup').locator('li')).toHaveCount(3);
+  await expect(T(page, 'insight-setup').locator('code')).toHaveText(['/plugin marketplace add anthropics/claude-code', '/plugin install code-review']);
+  // features: per feature what -> who -> how -> caution (missing parts left out)
+  await page.goto(`${admin.url}/index.html#/ai/insights/${ids.features}`);
+  expect(await T(page, 'insight-feature-1').evaluate((n) => [...n.querySelectorAll('[data-part]')].map((x) => x.dataset.part))).toEqual(['what', 'who', 'how', 'caution']);
+  expect(await T(page, 'insight-feature-2').evaluate((n) => [...n.querySelectorAll('[data-part]')].map((x) => x.dataset.part))).toEqual(['what', 'how']);
+  expect(await page.$$eval('.insight-toc-link.level-2', (els) => els.map((e) => e.textContent))).toEqual(['구독자 API 크레딧', '/usage 명령']);
+  // compare: table header = item + tools, one row per label
+  await page.goto(`${admin.url}/index.html#/ai/insights/${ids.compare}`);
+  const table = T(page, 'insight-compare-table');
+  expect(await table.locator('thead th').allTextContents()).toEqual([S.tableItem, 'Basic Memory', 'SilverBullet', 'Docmost']);
+  expect(await table.locator('tbody th').allTextContents()).toEqual(['설치', '라이선스', 'AI 연동']);
+  await expect(T(page, 'insight-recommend').locator('li')).toHaveCount(2);
+  // an insight without judgment / pitfalls still drops them (unchanged rule)
+  await page.goto(`${admin.url}/index.html#/ai/insights/${legacy.id}`);
+  await expect(T(page, 'insight-article')).toHaveAttribute('data-type', 'insight');
+});
+
+test('AI-H. phone width: compare table and code blocks scroll inside, never the page; light/dark contrast on new parts; admin edits a guide as JSON', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const ids = { guide: 'ins-20261120-aaaa01', compare: 'ins-20261120-cccc03' };
+  const longCode = samples.guide(ids.guide);
+  longCode.setup[0].code = '/plugin marketplace add anthropics/claude-code --with-a-very-long-flag-that-does-not-fit-on-a-phone-screen-at-all';
+  admin = await startAdmin({ port: port++, articles: [{ ...longCode, status: 'active', review: 'done' }, { ...samples.compare(ids.compare), status: 'active', review: 'done' }] });
+  const pr = await fetch(`${admin.url}/api/admin/publish`, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } });
+  expect(pr.status).toBe(200);
+  for (const scheme of ['light', 'dark']) {
+    const ctx = await browser.newContext({ colorScheme: scheme, reducedMotion: 'reduce', viewport: { width: 390, height: 844 } });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    for (const id of Object.values(ids)) {
+      await page.goto(`${admin.url}/index.html#/ai/insights/${id}`);
+      await expect(T(page, 'insight-article')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${scheme} ${id}`).toBe(true);
+    }
+    expect(errors).toEqual([]);
+    await ctx.close();
+    const dctx = await browser.newContext({ colorScheme: scheme, reducedMotion: 'reduce', viewport: { width: 1280, height: 900 } });
+    const dp = await dctx.newPage();
+    for (const id of Object.values(ids)) {
+      await dp.goto(`${admin.url}/index.html#/ai/insights/${id}`);
+      await expect(T(dp, 'insight-article')).toBeVisible();
+      await dp.waitForTimeout(150);
+      const res = await auditScreen(dp);
+      expect(res.hues.length, `${scheme} ${id}: ${res.hues.join(' | ')}`).toBeLessThanOrEqual(4);
+      expect(res.fails, `${scheme} ${id}`).toEqual([]);
+    }
+    await dctx.close();
+  }
+  // admin ✎ on a guide: type sections as JSON; a broken JSON is refused with a message; a valid change is saved
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  await page.goto(`${admin.url}/admin/#/article/${ids.guide}/edit`);
+  const box = T(page, 'form-type-json');
+  await expect(box).toBeVisible();
+  const body = JSON.parse(await box.inputValue());
+  expect(Object.keys(body)).toEqual(['audience', 'intro', 'setup', 'prompts', 'pricing', 'alternatives', 'cautions']);
+  await box.fill('{ not json');
+  await T(page, 'article-save').click();
+  await expect(T(page, 'form-error')).toContainText('JSON');
+  // a misspelled section name is refused (it would otherwise silently delete "cautions")
+  await box.fill(JSON.stringify({ ...body, cauitons: body.cautions }, null, 2));
+  await T(page, 'article-save').click();
+  await expect(T(page, 'form-error')).toContainText('"cauitons"');
+  expect(admin.readArticle(ids.guide).cautions).toEqual(body.cautions);
+  body.audience = ['바뀐 대상 독자'];
+  delete body.pricing;
+  await box.fill(JSON.stringify(body, null, 2));
+  await T(page, 'article-save').click();
+  await expect(T(page, 'admin-notice')).toContainText('저장했습니다');
+  const saved = admin.readArticle(ids.guide);
+  expect(saved.audience).toEqual(['바뀐 대상 독자']);
+  expect(saved.pricing).toBeUndefined();
+  expect(saved.setup.length).toBe(3);
+  await ctx.close();
 });

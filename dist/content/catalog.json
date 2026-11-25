@@ -87,7 +87,9 @@
       "sourceLink": "원문",
       "sourceDate": "원문 날짜",
       "createdAt": "정리한 날짜",
-      "noRelated": "아직 함께 볼 인사이트가 없습니다."
+      "noRelated": "아직 함께 볼 인사이트가 없습니다.",
+      "type": "글 유형",
+      "officialNote": "공식 문서 기준, 직접 실행 확인 안 함 — 설치 명령과 프롬프트는 공식 문서·README에 있는 것만 옮겼습니다."
     },
     "sections": {
       "summary": "3줄 요약",
@@ -101,7 +103,86 @@
       "avoid": "쓰지 말 때",
       "pitfalls": "함정",
       "sources": "출처",
-      "related": "함께 보면 좋은 인사이트"
-    }
+      "related": "함께 보면 좋은 인사이트",
+      "what-why": "무엇이 나왔나 / 왜 중요한가",
+      "audience": "이런 분께",
+      "intro": "무엇이고 왜 지금",
+      "introWhat": "무엇인가",
+      "introWhyNow": "왜 지금",
+      "setup": "설치·설정",
+      "prompts": "바로 써 보는 프롬프트",
+      "pricing": "요금·조건",
+      "alternatives": "대안·언제 쓰지 말까",
+      "alternativesList": "대안",
+      "alternativesAvoid": "쓰지 말 때",
+      "cautions": "주의점",
+      "features": "신기능",
+      "featureWhat": "무엇이 바뀌었나",
+      "featureWho": "누가 쓸 수 있나",
+      "featureHow": "켜는 법",
+      "featureCaution": "주의",
+      "table": "비교표",
+      "tableItem": "항목",
+      "items": "항목별 요약",
+      "recommend": "상황별 추천",
+      "recommendSituation": "이럴 때",
+      "recommendPick": "추천",
+      "recommendReason": "이유"
+    },
+    "types": [
+      {
+        "id": "guide",
+        "label": "설치·사용법 가이드",
+        "officialNote": true,
+        "sections": [
+          "summary",
+          "audience",
+          "intro",
+          "setup",
+          "prompts",
+          "pricing",
+          "alternatives",
+          "cautions",
+          "sources",
+          "related"
+        ]
+      },
+      {
+        "id": "features",
+        "label": "신기능 정리",
+        "officialNote": true,
+        "sections": [
+          "summary",
+          "features",
+          "sources",
+          "related"
+        ]
+      },
+      {
+        "id": "compare",
+        "label": "비교",
+        "sections": [
+          "summary",
+          "table",
+          "items",
+          "recommend",
+          "sources",
+          "related"
+        ]
+      },
+      {
+        "id": "insight",
+        "label": "인사이트",
+        "sections": [
+          "summary",
+          "what-why",
+          "core",
+          "judgment",
+          "pitfalls",
+          "sources",
+          "related"
+        ]
+      }
+    ]
   }
 }

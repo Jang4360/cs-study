@@ -15,7 +15,7 @@ import { createGenerator, assembleArticle } from './ai/generator.mjs';
 import { publish, importFromContent } from './ai/publish.mjs';
 import { pageText } from './ai/feeds.mjs';
 import { safeFetchText } from './ai/net.mjs';
-import { validateInsight } from '../scripts/lib/insight-schema.mjs';
+import { validateInsight, ARTICLE_TYPES, ALL_TYPE_FIELDS, TYPE_FIELDS, typeOf } from '../scripts/lib/insight-schema.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(__filename), '..');
@@ -94,42 +94,73 @@ async function serveFile(res, baseDir, rel, method) {
   }
 }
 
-/** Generate articles for the checked candidates; unchecked ones are dropped. Failed ones stay on the notification. */
-export async function completeNotification({ store, notificationId, selected, generator, fetchText, catalog, today = kstDate() }) {
+/** Old notifications (before types) have no `sources`/`type`: read them as one source, 'insight'. */
+export function candidateSources(c) {
+  return Array.isArray(c.sources) && c.sources.length ? c.sources : [c.source];
+}
+
+/**
+ * Generate articles for the checked candidates; unchecked ones are dropped. Failed ones stay on the notification.
+ * `types` = the type chosen in the dialog per candidate id (falls back to the AI's type, then 'insight').
+ */
+export async function completeNotification({ store, notificationId, selected, types = {}, generator, fetchText, catalog, today = kstDate() }) {
   const n = await store.getNotification(notificationId);
   if (!n) throw new HttpError(404, 'notification not found');
   const chosen = n.candidates.filter((c) => selected.includes(c.id));
   const created = [];
   const failed = [];
-  for (const cand of chosen) {
+  for (const raw of chosen) {
+    const type = ARTICLE_TYPES.includes(types[raw.id]) ? types[raw.id] : ARTICLE_TYPES.includes(raw.type) ? raw.type : 'insight';
+    const cand = { ...raw, sources: candidateSources(raw), notification: n.id };
     try {
-      let sourceText = cand.content || '';
-      try {
-        const res = await fetchText(cand.source.url, { userAgent: 'cs-study-insights-batch/1.0' });
-        const text = res.status === 200 ? pageText(res.body, { keepLinks: true }) : '';
-        if (text.length > Math.max(600, sourceText.length)) sourceText = text;
-      } catch {
-        // keep the feed excerpt
+      // Read the originals once more for the full text. A URL with #anchor is one dated section of a long changelog
+      // page: fetching it would bring the whole page, so its text stays the section extracted by the batch (content).
+      const parts = [];
+      for (const src of cand.sources.slice(0, 8)) {
+        if (src.url.includes('#')) continue;
+        let text = '';
+        try {
+          const res = await fetchText(src.url, { userAgent: 'cs-study-insights-batch/1.0' });
+          text = res.status === 200 ? pageText(res.body, { keepLinks: true }) : '';
+        } catch {
+          // keep the feed excerpt
+        }
+        parts.push({ src, text });
       }
-      const { draft } = await generator.article({ ...cand, notification: n.id }, sourceText, { tags: catalog.ai.tags });
-      const art = assembleArticle(draft, { ...cand, notification: n.id }, { id: newArticleId(today), today, tags: catalog.ai.tags, sourceText });
+      const excerpt = cand.content || '';
+      let sourceText;
+      if (cand.sources.length === 1) {
+        const page = parts[0]?.text || '';
+        sourceText = page.length > Math.max(600, excerpt.length) ? page : excerpt;
+      } else {
+        // bundle / comparison: the per-source excerpts first, then the full pages that could be read
+        const read = parts.filter((p) => p.text.length > 600);
+        const per = Math.floor(Math.max(0, 40000 - excerpt.length) / Math.max(1, read.length));
+        sourceText = [excerpt, ...read.map((p) => `### ${p.src.title}\n${p.src.url}\n${p.text.slice(0, per)}`)].filter(Boolean).join('\n\n');
+      }
+      const { draft } = await generator.article(cand, sourceText, { tags: catalog.ai.tags, type });
+      const art = assembleArticle(draft, cand, { id: newArticleId(today), today, tags: catalog.ai.tags, sourceText, type });
       const errs = validateInsight(art, { tags: new Set(catalog.ai.tags) });
       if (errs.length) throw new Error(errs.join('; '));
       await store.saveArticle(art);
       created.push(art.id);
     } catch (err) {
-      failed.push({ id: cand.id, title: cand.title, error: err.message.slice(0, 300) });
+      failed.push({ id: raw.id, title: raw.title, type, error: err.message.slice(0, 300) });
     }
   }
   if (failed.length === 0) await store.removeNotification(n.id);
   else {
-    const failedIds = new Set(failed.map((f) => f.id));
-    await store.saveNotification({ ...n, candidates: n.candidates.filter((c) => failedIds.has(c.id)).map((c) => ({ ...c, lastError: failed.find((f) => f.id === c.id).error })) });
+    const failedById = new Map(failed.map((f) => [f.id, f]));
+    await store.saveNotification({
+      ...n,
+      candidates: n.candidates.filter((c) => failedById.has(c.id)).map((c) => ({ ...c, type: failedById.get(c.id).type, lastError: failedById.get(c.id).error })),
+    });
   }
   return { created, failed };
 }
 
-const EDITABLE = ['title', 'tags', 'sourceDate', 'summary3', 'what', 'why', 'core', 'judgment', 'pitfalls', 'sources'];
+// Common fields + every type's own fields; validateInsight refuses fields that do not belong to the article's type.
+const EDITABLE = ['title', 'tags', 'sourceDate', 'summary3', 'sources', ...ALL_TYPE_FIELDS];
 
 export function createAdminServer({
   store = createStore(),
@@ -154,12 +185,13 @@ export function createAdminServer({
     const byId = new Map(arts.map((a) => [a.id, a]));
     return {
       articles: order.map((id) => byId.get(id)).filter(Boolean).map((a) => ({
-        id: a.id, title: a.title, tags: a.tags, sourceDate: a.sourceDate, createdAt: a.createdAt,
+        id: a.id, type: typeOf(a), title: a.title, tags: a.tags, sourceDate: a.sourceDate, createdAt: a.createdAt,
         summary: a.summary3?.[0] || '', source: a.sources?.[0] || null, status: a.status, review: a.review,
       })),
       notifications: notes.map((n) => ({ id: n.id, date: n.date, count: n.candidates.length })),
       publish: pub,
       publishMode,
+      typeFields: TYPE_FIELDS,
     };
   }
 
@@ -171,13 +203,17 @@ export function createAdminServer({
       if (m === 'GET' && parts.length === 2) {
         const n = await store.getNotification(id);
         if (!n) throw new HttpError(404, 'notification not found');
-        return send(res, 200, { ...n, candidates: n.candidates.map(({ content, ...c }) => c) });
+        return send(res, 200, { ...n, candidates: n.candidates.map(({ content, ...c }) => ({ ...c, type: ARTICLE_TYPES.includes(c.type) ? c.type : 'insight', sources: candidateSources(c) })) });
       }
       if (m === 'POST' && parts[2] === 'complete') {
         const body = await readBody(req);
         if (!Array.isArray(body.selected) || !body.selected.every((s) => typeof s === 'string')) throw new HttpError(400, 'selected must be a string array');
+        const types = body.types ?? {};
+        if (typeof types !== 'object' || Array.isArray(types) || !Object.values(types).every((t) => ARTICLE_TYPES.includes(t))) {
+          throw new HttpError(400, `types must map candidate ids to one of ${ARTICLE_TYPES.join(', ')}`);
+        }
         const cat = await catalog();
-        const r = await exclusive(() => completeNotification({ store, notificationId: id, selected: body.selected, generator, fetchText, catalog: cat }));
+        const r = await exclusive(() => completeNotification({ store, notificationId: id, selected: body.selected, types, generator, fetchText, catalog: cat }));
         return send(res, 200, r);
       }
     }
@@ -196,7 +232,7 @@ export function createAdminServer({
           if (!a) throw new HttpError(404, 'article not found');
           const next = { ...a };
           for (const k of EDITABLE) if (body[k] !== undefined) next[k] = body[k];
-          for (const k of ['judgment', 'pitfalls']) if (body[k] === null) delete next[k];
+          for (const k of ALL_TYPE_FIELDS) if (body[k] === null) delete next[k];
           next.review = 'done';
           next.updatedAt = new Date().toISOString();
           const errs = validateInsight(next, { tags: new Set(cat.ai.tags) });

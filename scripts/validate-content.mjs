@@ -2,11 +2,12 @@ import { readFile, access, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateExperience } from './lib/experience-schema.mjs';
-import { validateInsight, toIndexItem } from './lib/insight-schema.mjs';
+import { validateInsight, validateTypeCatalog, toIndexItem } from './lib/insight-schema.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const CONTENT_DIR = path.resolve(__dirname, '../content');
+// optional argument: another content dir with the same layout (tests check a copy with sample insights)
+const CONTENT_DIR = path.resolve(process.argv[2] || path.resolve(__dirname, '../content'));
 
 const errors = [];
 
@@ -235,6 +236,7 @@ async function main() {
 }
 
 // AI insights (docs/intent/ai-insights.md): content/insights/ holds only active, published articles.
+// Each article is checked against its type's format (sections required / optional, no other type's fields).
 // index.json lists them in display order; every file must be listed (inactive or pending drafts stay outside content/).
 async function validateInsights(catalog) {
   const ai = catalog.ai;
@@ -242,6 +244,8 @@ async function validateInsights(catalog) {
     fail('catalog.json: ai needs tabs, tags, sections, labels');
     return;
   }
+  // article types: catalog order must be the format order of docs/intent/ai-insights-sources-formats.md (TYPE_FORMATS)
+  for (const e of validateTypeCatalog(ai)) fail(e);
   const tags = new Set(ai.tags);
   const index = await readJson('insights/index.json');
   if (!index) return;

@@ -2,13 +2,21 @@
 
 대화에서 사용자가 확정한 것만 적는다. 제안·미정은 맨 아래 '미정'에 둔다. 새 결정은 날짜와 함께 위에서부터 추가한다.
 
+## AI 인사이트 — 소스 교체와 글 유형 4가지 (2026-11-25, docs/intent/ai-insights-sources-formats.md)
+- 목표: GYMCODING 같은 "새로 나온 것(공식 기능·플러그인·오픈소스 도구·AI 제품·개념)을 공식 문서 기준으로 설치하고 써 보는 법" 정보. 아래 1단계 결정 중 **소스 표와 글 구성만 대체**하고 나머지는 그대로.
+- 소스: A Claude 공식(도움말 센터·Platform 릴리스 노트, Claude Code 릴리스, claude.com 블로그, 뉴스룸, 플러그인 마켓, anthropics 새 저장소) · B Codex·ChatGPT(changelog RSS, Codex 릴리스, OpenAI 뉴스 제품 발표, openai 새 저장소) · C Gemini(CLI 릴리스, 앱 업데이트, Google 블로그 Developer tools, Google Developers Blog) · D 새 오픈소스(GitHub 검색·Trending, awesome-mcp-servers, awesome-claude-code, Show HN, GeekNews) · E Product Hunt(AI만) · F 방법론(Anthropic Engineering, Simon Willison, Latent Space, LangChain). 설정 `server/ai/sources.json`.
+- 뺀 것: 기업 사례 전부(토스·LY·NAVER D2·뱅크샐러드·OpenAI/Claude 고객 사례), Gemini API changelog, GeekNews Weekly, HN 프런트페이지. 꺼 둔 것: GeekNews Show(2026-11-25 403, 우회 안 함), Claude Code changelog 문서(릴리스 피드와 같은 내용).
+- 글 유형 4가지와 섹션 순서: **설치·사용법 가이드**(이런 분께 → 무엇이고 왜 지금 → 설치·설정 → 바로 써 보는 프롬프트 → 요금·조건 → 대안·언제 쓰지 말까 → 주의점) · **신기능 정리**(기능마다 무엇이 바뀌었나 → 누가 쓸 수 있나 → 켜는 법 → 주의) · **비교**(비교표 → 항목별 요약 → 상황별 추천) · **인사이트**(기존 구성). 공통: 3줄 요약, 오른쪽 고정 목차, 출처, 함께 보면 좋은 인사이트, 목록 카드·글 맨 위 유형 태그.
+- 유형은 AI가 후보를 만들 때 정하고, 팝업 드롭다운으로 바꿀 수 있다. 같은 계열 릴리스 노트 2건 이상은 "신기능 정리" 후보 하나로 묶고, AI가 같은 쓰임새 도구 2~4개를 "비교" 후보로 묶을 수 있다. 하루 후보 5개 유지, 선별은 느슨하게.
+- 설치 명령·프롬프트는 공식 문서·README에 글자 그대로 있는 것만 남긴다(생성 후 원문 대조로 자동 제거). 가이드·신기능 정리 글에 "공식 문서 기준, 직접 실행 확인 안 함" 표시. 유형 없는 기존 글은 인사이트로 취급.
+
 ## AI 탭 — 인사이트 (2026-11-25, docs/intent/ai-insights.md)
 - 상단에 **AI** 탭(퀘스트·학습 옆). 하위 탭: **인사이트**(구현), **사용 후기·가이드**(준비 중 표시만). AI 탭 배경 톤은 학습과 같다.
 - 인사이트 글 구성 순서 고정: 3줄 요약 · 목차(오른쪽 고정) · 무엇이 나왔나/왜 중요한가 · 핵심 내용 · 판단(원문 근거 있을 때만) · 함정(있을 때만) · 출처 · 함께 보면 좋은 인사이트. 카드 맨 아래 원문 링크. 한국어, 이메일 구독 없음.
 - 매일 07:00 KST OCI-1 배치(cron, sudo 없음) → 새 항목만 점수 매겨 상위 5개 후보 → 관리자 🔔 알림 → 체크한 것만 Claude Code 헤드리스(Sonnet 5.5, 도구 없음)로 생성 → **비활성·검토 대기**. 자동 공개 없음.
 - 관리자 화면은 OCI-1 Tailscale(100.111.173.69:8792)에서만. 비공개 데이터(후보·비활성 글)는 **저장소 밖** `~/.local/share/cs-study/ai-insights/`(저장소가 공개라서). 활성 글만 `content/insights/` 로 들어간다.
 - 관리자 [완료] = content/insights → 검사 → dist/ → 커밋 → push. 관리자가 만들지 않은 미푸시 커밋이나 public/·content/·scripts/ 미커밋 변경이 있으면 push하지 않고 이유를 보여 준다.
-- 소스는 intent 표 그대로. 단 **GeekNews Weekly는 끔**: 2026-11-25 /weekly·토픽 페이지가 자동 접속에 403(차단 경고) → 우회하지 않는다. GeekNews 최신 RSS는 쓰되 원문 링크가 본문에 있을 때만 후보로 올린다(1차 근거 원칙).
+- (소스는 위 '소스 교체' 결정으로 대체됨) 소스는 intent 표 그대로. 단 **GeekNews Weekly는 끔**: 2026-11-25 /weekly·토픽 페이지가 자동 접속에 403(차단 경고) → 우회하지 않는다. GeekNews 최신 RSS는 쓰되 원문 링크가 본문에 있을 때만 후보로 올린다(1차 근거 원칙).
 - 커리큘럼·AI 보드는 여전히 미정.
 
 ## 퀘스트 체험형 개편 (2026-11-23, docs/intent/quest-experiential-format.md)

@@ -26,6 +26,14 @@ export function isPublicAddress(ip) {
     if (s === '::' || s === '::1') return false;
     const mapped = s.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     if (mapped) return isPublicAddress(mapped[1]);
+    // WHATWG URL writes [::ffff:127.0.0.1] as ::ffff:7f00:1 (NEON review 2026-11-25): decode the two hextets
+    const hex = s.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (hex) {
+      const n = (parseInt(hex[1], 16) << 16 | parseInt(hex[2], 16)) >>> 0;
+      return isPublicAddress([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.'));
+    }
+    // other v4-embedding / special prefixes: any ::ffff: form left, NAT64 64:ff9b::/96, discard 100::/64, docs 2001:db8::/32
+    if (/^::ffff:/.test(s) || /^64:ff9b:/.test(s) || /^100::/.test(s) || /^100:0:0:0:/.test(s) || /^2001:db8:/.test(s)) return false;
     return !/^(fc|fd|fe8|fe9|fea|feb|ff)/.test(s);
   }
   return false;

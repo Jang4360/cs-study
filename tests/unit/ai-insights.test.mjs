@@ -28,6 +28,12 @@ const atom = (entries) => `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2
 const rss = (items) => `<rss><channel>${items.map((i) => `<item><title><![CDATA[${i.title}]]></title><link>${i.url}</link><guid>${i.url}</guid>
 <pubDate>${new Date(i.date).toUTCString()}</pubDate><description><![CDATA[${i.html || ''}]]></description></item>`).join('')}</channel></rss>`;
 
+/** collect() as the batch uses it when everything in the pool is proposed. */
+async function collectAll(opts) {
+  const r = await collect(opts);
+  return { candidates: r.pool, newItems: r.newItems, ...r.finalize(r.pool.map((p) => p.id)) };
+}
+
 function fixtureWeb(pages) {
   const calls = [];
   const fetchText = async (url) => {
@@ -43,8 +49,10 @@ const CONFIG = {
   userAgent: 'test',
   maxAgeDays: 3,
   topN: 5,
+  poolExtra: 0,
   topicKeywords: ['Claude', 'Codex', 'agent', 'AI', '에이전트'],
   roleWeights: { tool: 3, case: 3, method: 2, buzz: 1 },
+  alwaysRoles: ['tool', 'case'],
   sources: [
     { id: 'cc', name: 'Claude Code 릴리스', role: 'tool', type: 'feed', url: 'https://f/cc', titlePrefix: 'Claude Code' },
     { id: 'hn', name: 'Hacker News', role: 'buzz', type: 'feed', url: 'https://f/hn', include: ['Claude', 'agent'], includeTitleOnly: true },
@@ -92,10 +100,18 @@ test('feeds: atom + rss (CDATA, entities), page links, dated sections, external 
   assert.equal(htmlToText(r[0].html), 'Body');
   const links = extractLinks('<a href="/customers/acme" class="c"><div><h3>How Acme builds</h3></div></a><a href="/customers/acme">x</a><a href="https://other.com/customers/z">z</a><a href="/about">a</a>', 'https://claude.com/customers', '^/customers/[a-z0-9-]+$');
   assert.deepEqual(links, [{ url: 'https://claude.com/customers/acme', title: 'How Acme builds' }]);
-  const secs = extractDatedSections('<pre>## November 19, 2026  {% id=&quot;11-19-2026&quot; %}\n* **Genie 4** GA\n## November 18, 2026  {% id=&quot;11-18-2026&quot; %}\n* fix</pre>', 'https://ai.google.dev/gemini-api/docs/changelog', 'Gemini API changelog');
+  // dated release-note pages: HTML date lines (Claude Help Center), markdown "### date" (platform .md), "2026.11.17" (Gemini app)
+  const secs = extractDatedSections('<h2>November 2026</h2><h3>November 24, 2026</h3><p><b>Monthly recap</b> is out of beta</p><h3>November 20, 2026</h3><p>fix</p>', 'https://support.claude.com/rn', 'Claude 릴리스 노트');
   assert.equal(secs.length, 2);
-  assert.equal(secs[0].url, 'https://ai.google.dev/gemini-api/docs/changelog#11-19-2026');
-  assert.match(secs[0].text, /Genie 4/);
+  assert.equal(secs[0].url, 'https://support.claude.com/rn#2026-11-24');
+  assert.equal(secs[0].date, '2026-11-24T00:00:00.000Z');
+  assert.equal(secs[0].title, 'Claude 릴리스 노트 — November 24, 2026');
+  assert.match(secs[0].text, /Monthly recap/);
+  const md = extractDatedSections('# Notes\n### November 23, 2026\n\n* A [fix](https://p.dev/x) is live\n### November 20, 2026\n* new rule', 'https://platform.claude.com/rn', 'P', { markdown: true });
+  assert.deepEqual(md.map((x) => x.date.slice(0, 10)), ['2026-11-23', '2026-11-20']);
+  assert.match(md[0].text, /\(https:\/\/p\.dev\/x\)/);
+  const kr = extractDatedSections('<p>출시 노트</p><div>2026.11.17</div><p>Gemini의 태스크</p><div>2026.10.13</div><p>Argon</p>', 'https://gemini.google/release-notes/', 'Gemini 앱');
+  assert.deepEqual(kr.map((x) => x.date.slice(0, 10)), ['2026-11-17', '2026-10-13']);
   assert.equal(firstExternalLink('<a href="https://news.hada.io/a">a</a><a href="https://blog.x.org/p">p</a>', ['hada.io']), 'https://blog.x.org/p');
   assert.equal(normalizeUrl('https://Example.com/p/?utm_source=hn&id=3#frag'), 'https://example.com/p?id=3');
   assert.deepEqual(keywordHits('MAIL server', ['AI']), []);
@@ -109,7 +125,7 @@ test('collect: new + relevant only, primary evidence for buzz, 403 not retried, 
     await store.init();
     const web = fixtureWeb(day1Pages());
     const logs = [];
-    const r1 = await collect({ config: CONFIG, store, fetchText: web.fetchText, now: NOW, log: (m) => logs.push(m) });
+    const r1 = await collectAll({ config: CONFIG, store, fetchText: web.fetchText, now: NOW, log: (m) => logs.push(m) });
     assert.ok(!web.calls.includes('https://f/off'), 'disabled source is not fetched');
     assert.equal(web.calls.filter((u) => u === 'https://f/blocked').length, 1, 'blocked source fetched once, never retried');
     assert.ok(logs.some((l) => l.includes('blocked') && l.includes('403')));
@@ -136,7 +152,7 @@ test('collect: new + relevant only, primary evidence for buzz, 403 not retried, 
     for (const [id, s] of r1.snapshots) await store.saveSnapshot(id, s);
     const pages2 = day1Pages();
     pages2['https://www.anthropic.com/engineering'] += '<a href="/engineering/new-harness"><h3>New harness for agents</h3></a>';
-    const r2 = await collect({ config: CONFIG, store, fetchText: fixtureWeb(pages2).fetchText, now: new Date('2026-11-25T01:00:00Z') });
+    const r2 = await collectAll({ config: CONFIG, store, fetchText: fixtureWeb(pages2).fetchText, now: new Date('2026-11-25T01:00:00Z') });
     const urls2 = r2.candidates.map((c) => c.source.url);
     assert.ok(urls2.includes('https://www.anthropic.com/engineering/new-harness'));
     assert.ok(!urls2.some((u) => urls.includes(u)), 'already seen items are not proposed again');
@@ -380,7 +396,7 @@ test('review #2 #4 #8 #13: https primary only, excluded hosts, unique mentions, 
     ]);
     const base = '<a href="/engineering/old">Old</a>';
     const pages = { 'https://f/hn': hn, 'https://www.anthropic.com/engineering': base };
-    let r = await collect({ config, store, fetchText: fixtureWeb(pages).fetchText, now: NOW });
+    let r = await collectAll({ config, store, fetchText: fixtureWeb(pages).fetchText, now: NOW });
     const urls = r.candidates.map((c) => c.source.url);
     assert.deepEqual(urls, ['https://same.example/a']);
     assert.deepEqual(r.candidates[0].mentions, ['Hacker News'], 'same source counted once');
@@ -391,7 +407,7 @@ test('review #2 #4 #8 #13: https primary only, excluded hosts, unique mentions, 
     const three = base + ['a', 'b', 'c'].map((x) => `<a href="/engineering/post-${x}">Agent post ${x}</a>`).join('');
     const web2 = { ...pages, 'https://www.anthropic.com/engineering': three, ...Object.fromEntries(['a', 'b', 'c'].map((x) => [`https://www.anthropic.com/engineering/post-${x}`, `<article><p>${'Claude agent body '.repeat(20)}</p></article>`])) };
     const d2 = new Date('2026-11-26T00:00:00Z');
-    r = await collect({ config, store, fetchText: fixtureWeb(web2).fetchText, now: d2 });
+    r = await collectAll({ config, store, fetchText: fixtureWeb(web2).fetchText, now: d2 });
     const eng2 = r.candidates.filter((c) => c.source.id === 'eng');
     assert.equal(eng2.length, 2);
     assert.match(eng2[0].content, /Claude agent body/, 'listing entries get the original text for the summary');
@@ -399,7 +415,7 @@ test('review #2 #4 #8 #13: https primary only, excluded hosts, unique mentions, 
     const seen = await store.loadSeen();
     for (const k of r.seenKeys) seen[k] = d2.toISOString();
     await store.saveSeen(seen);
-    r = await collect({ config, store, fetchText: fixtureWeb(web2).fetchText, now: new Date('2026-11-27T00:00:00Z') });
+    r = await collectAll({ config, store, fetchText: fixtureWeb(web2).fetchText, now: new Date('2026-11-27T00:00:00Z') });
     const eng3 = r.candidates.filter((c) => c.source.id === 'eng').map((c) => c.source.url);
     assert.equal(eng3.length, 1, 'the post cut yesterday is proposed today');
     assert.ok(!eng2.some((c) => eng3.includes(c.source.url)));

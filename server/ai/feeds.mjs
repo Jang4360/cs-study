@@ -30,6 +30,8 @@ export function htmlToText(html, { keepLinks = false } = {}) {
   s = s.replace(/<(script|style|noscript|svg|template|iframe|nav|footer|form|button)\b[\s\S]*?<\/\1>/gi, ' ');
   s = s.replace(/<(br|hr)\s*\/?>/gi, '\n');
   s = s.replace(/<\/?(p|div|section|article|h[1-6]|li|ul|ol|pre|blockquote|tr|table|dd|dt|header|main)\b[^>]*>/gi, '\n');
+  // inline tags render without a gap (syntax-highlighted code: <span>FOO</span>=<span>bar</span>); other tags become a space
+  s = s.replace(/<\/?(span|code|a|b|strong|em|i|mark|kbd|samp|var|sup|sub|small|u|s|abbr|cite|q|time|wbr)\b[^>]*>/gi, '');
   s = s.replace(/<[^>]+>/g, ' ');
   s = decodeEntities(s);
   return s.split('\n').map((l) => l.replace(/[ \t\f\v ]+/g, ' ').trim()).filter(Boolean).join('\n');
@@ -66,7 +68,9 @@ export function parseFeed(xml) {
     const rawDate = tag(b, 'published') || tag(b, 'updated') || tag(b, 'pubDate') || tag(b, 'dc:date');
     const t = rawDate ? Date.parse(rawDate) : NaN;
     const html = decodeEntitiesIfEscaped(tag(b, 'content:encoded') || tag(b, 'content') || tag(b, 'description') || tag(b, 'summary'));
-    return { title, url: url.trim(), guid: guid.trim(), date: Number.isFinite(t) ? new Date(t).toISOString() : null, html };
+    const categories = [...b.matchAll(/<category\b([^>]*?)(?:\/>|>([\s\S]*?)<\/category>)/gi)]
+      .map((m) => decodeEntities(unCdata(m[2] || (m[1].match(/term\s*=\s*["']([^"']*)["']/i) || [])[1] || '')).trim()).filter(Boolean);
+    return { title, url: url.trim(), guid: guid.trim(), date: Number.isFinite(t) ? new Date(t).toISOString() : null, html, categories };
   }).filter((x) => x.title && x.url);
 }
 
@@ -105,21 +109,90 @@ function slugTitle(p) {
   return slug.replace(/[-_]+/g, ' ');
 }
 
+const MONTHS = 'January|February|March|April|May|June|July|August|September|October|November|December';
+const DATE_LINE = new RegExp(`^(?:#{1,6}\\s*)?(?:\\*\\*)?((?:${MONTHS}) \\d{1,2}, \\d{4}|\\d{4}\\. ?\\d{1,2}\\. ?\\d{1,2}\\.?)(?:\\*\\*)?\\s*(?:\\{%[^%]*%\\})?$`);
+
+function parseDateLabel(label) {
+  const m = label.match(/^(\d{4})\. ?(\d{1,2})\. ?(\d{1,2})/);
+  const t = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : Date.parse(`${label} 00:00:00 UTC`);
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
 /**
- * Changelog pages that embed dated markdown sections (e.g. Gemini API "## November 19, 2026 {% id="11-19-2026" %}").
+ * Release-note pages split by date lines (docs/intent/ai-insights-sources-formats.md "페이지 비교"):
+ * "November 24, 2026" (Claude Help Center), "### November 23, 2026" (platform release notes .md),
+ * "2026.11.17" (Gemini app). HTML is turned into text lines first; markdown is used as is.
  * @returns {{ title, url, guid, date, text }[]}
  */
-export function extractDatedSections(html, pageUrl, label) {
-  const text = decodeEntities(String(html ?? '').replace(/<[^>]+>/g, '\n'));
-  const re = /^##\s+([A-Z][a-z]+ \d{1,2}, \d{4})\s*(?:\{%\s*id="([0-9-]+)"\s*%\})?\s*$/gm;
-  const heads = [...text.matchAll(re)];
-  return heads.map((h, i) => {
-    const end = i + 1 < heads.length ? heads[i + 1].index : Math.min(text.length, h.index + 12000);
-    const body = text.slice(h.index + h[0].length, end).split('\n').map((l) => l.trim()).filter(Boolean).join('\n');
-    const t = Date.parse(`${h[1]} 00:00:00 UTC`);
-    const anchor = h[2] || h[1].toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    return { title: `${label} — ${h[1]}`, url: `${pageUrl}#${anchor}`, guid: `${pageUrl}#${anchor}`, date: Number.isFinite(t) ? new Date(t).toISOString() : null, text: body.slice(0, 8000) };
+export function extractDatedSections(body, pageUrl, label, { markdown = false } = {}) {
+  const text = markdown ? String(body ?? '') : htmlToText(body, { keepLinks: true });
+  const lines = text.split('\n');
+  const heads = [];
+  lines.forEach((l, i) => {
+    const m = l.trim().match(DATE_LINE);
+    if (m) heads.push({ i, label: m[1].trim() });
   });
+  const out = new Map();
+  heads.forEach((h, k) => {
+    const end = k + 1 < heads.length ? heads[k + 1].i : Math.min(lines.length, h.i + 400);
+    const body = lines.slice(h.i + 1, end).map((l) => l.trim()).filter(Boolean).join('\n');
+    const date = parseDateLabel(h.label);
+    const anchor = (date || h.label).slice(0, 10).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const url = `${pageUrl}#${anchor}`;
+    if (!out.has(url)) out.set(url, { title: `${label} — ${h.label}`, url, guid: url, date, text: body.slice(0, 8000) });
+  });
+  return [...out.values()];
+}
+
+/** GitHub trending page rows: repo link, description, "N stars today". */
+export function parseTrending(html) {
+  const rows = [...String(html ?? '').matchAll(/<article\b[^>]*class="[^"]*Box-row[^"]*"[^>]*>([\s\S]*?)<\/article>/gi)].map((m) => m[1]);
+  const out = [];
+  for (const r of rows) {
+    const h = r.match(/<h2\b[\s\S]*?<a\b[^>]*href="\/([^"/]+\/[^"/]+)"[\s\S]*?<\/h2>/i);
+    if (!h) continue;
+    const full = decodeEntities(h[1]);
+    const desc = r.match(/<p\b[^>]*>([\s\S]*?)<\/p>/i);
+    const today = r.match(/([\d,]+)\s+stars?\s+today/i);
+    const url = `https://github.com/${full}`;
+    out.push({ title: full.replace('/', ' / '), url, guid: url, date: null, text: desc ? htmlToText(desc[1]) : '', stars: today ? Number(today[1].replace(/,/g, '')) : 0 });
+  }
+  return out;
+}
+
+/** Markdown list (awesome-*) lines that link a GitHub repository: one entry per repo, the line is its description. */
+export function extractMarkdownRepoLinks(md) {
+  const out = new Map();
+  for (const line of String(md ?? '').split('\n')) {
+    const m = line.match(/\[([^\]]+)\]\((https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+))\/?\)/);
+    if (!m) continue;
+    const url = `https://github.com/${m[3]}/${m[4]}`.replace(/\.git$/, '');
+    if (out.has(url)) continue;
+    const text = line.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<[^>]+>/g, ' ').replace(/^[\s>*-]+/, '').replace(/\s+/g, ' ').trim();
+    out.set(url, { title: m[1].replace(/[`*_]/g, '').trim(), url, guid: url, date: null, text });
+  }
+  return [...out.values()];
+}
+
+/** GitHub REST JSON: an org repo list or a search result. */
+export function parseGithubRepos(json) {
+  let data;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+  return list.filter((r) => r && typeof r.html_url === 'string').map((r) => ({
+    title: r.full_name || r.name,
+    url: r.html_url,
+    guid: r.html_url,
+    date: r.created_at || null,
+    text: [r.description || '', (r.topics || []).length ? `topics: ${r.topics.join(', ')}` : '', r.homepage ? `homepage: ${r.homepage}` : ''].filter(Boolean).join('\n'),
+    stars: r.stargazers_count ?? 0,
+    fork: !!r.fork,
+    archived: !!r.archived,
+  }));
 }
 
 /** First link in an HTML fragment that leaves the aggregator's own host (used for buzz sources → primary evidence). */

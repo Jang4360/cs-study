@@ -1,13 +1,14 @@
 /**
  * AI insight admin (docs/intent/ai-insights.md "관리자 화면"). Served only by server/admin.mjs on OCI-1 (Tailscale).
  * - 🔔 → notification panel ("날짜 · 인사이트 N개") → big centered dialog: 제목 – 요약 – 출처 + checkbox, [완료] / 닫기
+ *   each candidate shows its article type as a tag; a dropdown changes it before [완료] (docs/intent/ai-insights-sources-formats.md)
  * - main: article cards; [수정] → multi-select (border changes), reorder (drag or ◀ ▶), [삭제] [활성화] [비활성화] [완료]
  * - card → article (same layout as the public page) → ✎ edit the text
  * [완료] in edit mode publishes: content/insights → build → commit → push (server side).
  */
 import { el, clear, svgFromMarkup } from '/js/ui/dom.js';
 import { buildInsightArticle } from '/js/views/ai-article.js';
-import { insightMetaRow } from '/js/views/ai-home.js';
+import { insightMetaRow, typeInfo } from '/js/views/ai-home.js';
 
 const app = document.getElementById('app');
 let catalog = null;
@@ -97,18 +98,34 @@ async function openCandidates(id) {
   const closeBtn = el('button', { type: 'button', className: 'btn btn-secondary', 'data-testid': 'candidate-close' }, '닫기');
   let busy = false;
 
+  // Type: the AI's choice is shown as a tag; the dropdown changes it, and [완료] generates in the chosen format.
+  const typeSel = new Map();
+  const typeLabel = (id) => typeInfo(catalog.ai, id).label;
   const list = el('ol', { className: 'cand-list' }, note.candidates.map((c) => {
     const box = el('input', { type: 'checkbox', className: 'cand-check', id: `cand-${c.id}`, 'data-testid': `candidate-check-${c.id}` });
     checks.set(c.id, box);
+    const tag = el('span', { className: 'insight-type-tag', 'data-testid': `candidate-type-tag-${c.id}`, 'data-type': c.type }, typeLabel(c.type));
+    const sel = el('select', {
+      className: 'cand-type-select', 'aria-label': `${c.title} ${catalog.ai.labels.type}`, 'data-testid': `candidate-type-${c.id}`,
+      onChange: () => {
+        tag.textContent = typeLabel(sel.value);
+        tag.dataset.type = sel.value;
+      },
+    }, (catalog.ai.types || []).map((t) => el('option', { value: t.id }, t.label)));
+    sel.value = c.type;
+    typeSel.set(c.id, sel);
+    const sources = c.sources?.length ? c.sources : [c.source];
     return el('li', { className: 'cand-item', 'data-testid': `candidate-${c.id}` },
       box,
       el('div', { className: 'cand-body' },
+        el('div', { className: 'cand-type-row' }, tag,
+          el('label', { className: 'cand-type-label' }, el('span', { className: 'form-hint' }, '유형 바꾸기'), sel)),
         el('label', { className: 'cand-title', for: `cand-${c.id}` }, c.title),
         el('p', { className: 'cand-summary' }, c.summary),
-        el('p', { className: 'cand-source' },
-          el('span', { className: 'insight-source-label' }, '출처'),
-          ' ',
-          el('a', { href: c.source.url, target: '_blank', rel: 'noopener noreferrer', className: 'source-ref-link' }, `${c.source.name} — ${c.source.title}`),
+        el('div', { className: 'cand-source' },
+          el('span', { className: 'insight-source-label' }, sources.length > 1 ? `출처 ${sources.length}개` : '출처'),
+          el('ul', { className: 'cand-source-list' }, sources.map((src) => el('li', null,
+            el('a', { href: src.url, target: '_blank', rel: 'noopener noreferrer', className: 'source-ref-link' }, `${src.name} — ${src.title}`)))),
           c.tags?.length ? el('span', { className: 'cand-tags' }, c.tags.map((t) => el('span', { className: 'meta-tag' }, t))) : null,
         ),
         c.lastError ? el('p', { className: 'cand-error' }, `지난번 생성 실패: ${c.lastError}`) : null,
@@ -146,7 +163,8 @@ async function openCandidates(id) {
     closeBtn.disabled = true;
     status.textContent = selected.length ? `아티클 ${selected.length}편을 만드는 중입니다. 편당 1~2분 걸릴 수 있습니다…` : '알림을 정리하는 중…';
     try {
-      const { json } = await api(`notifications/${encodeURIComponent(id)}/complete`, { method: 'POST', body: { selected } });
+      const types = Object.fromEntries(selected.map((cid) => [cid, typeSel.get(cid).value]));
+      const { json } = await api(`notifications/${encodeURIComponent(id)}/complete`, { method: 'POST', body: { selected, types } });
       busy = false;
       backdrop.remove();
       document.removeEventListener('keydown', onKey);
@@ -393,6 +411,12 @@ function field(label, control, hint) {
 
 function articleForm(a) {
   const S = catalog.ai.sections;
+  const type = typeInfo(catalog.ai, a.type).id;
+  const isInsight = type === 'insight';
+  // non-insight types: their own sections are edited as JSON (field list from the server: insight-schema TYPE_FIELDS)
+  const jsonFields = data.typeFields?.[type] || [];
+  const typeJson = isInsight ? null : el('textarea', { className: 'form-input form-json', rows: '22', spellcheck: 'false', 'data-testid': 'form-type-json' },
+    JSON.stringify(Object.fromEntries(jsonFields.filter((k) => a[k] !== undefined).map((k) => [k, a[k]])), null, 2));
   const title = el('input', { type: 'text', className: 'form-input', value: a.title, 'data-testid': 'form-title' });
   const sourceDate = el('input', { type: 'date', className: 'form-input', value: a.sourceDate });
   const tagBoxes = catalog.ai.tags.map((t) => {
@@ -402,8 +426,8 @@ function articleForm(a) {
   });
   const sum = [0, 1, 2].map((i) => el('input', { type: 'text', className: 'form-input', value: a.summary3[i] || '', 'data-testid': `form-summary-${i}` }));
   const ta = (v, rows = 4, testId) => el('textarea', { className: 'form-input', rows: String(rows), 'data-testid': testId }, v);
-  const what = ta(a.what.join('\n\n'), 4, 'form-what');
-  const why = ta(a.why.join('\n\n'), 4, 'form-why');
+  const what = ta((a.what || []).join('\n\n'), 4, 'form-what');
+  const why = ta((a.why || []).join('\n\n'), 4, 'form-why');
   const coreWrap = el('div', { className: 'form-core' });
   const addCore = (c = { heading: '', paragraphs: [], bullets: [] }) => {
     const h = el('input', { type: 'text', className: 'form-input', value: c.heading, placeholder: '소제목' });
@@ -414,7 +438,7 @@ function articleForm(a) {
     box._get = () => ({ heading: h.value.trim(), ...parseCoreBody(body.value) });
     coreWrap.append(box);
   };
-  a.core.forEach((c) => addCore(c));
+  (a.core || []).forEach((c) => addCore(c));
   const use = ta((a.judgment?.use || []).join('\n'), 3);
   const avoid = ta((a.judgment?.avoid || []).join('\n'), 3);
   const pitfalls = ta((a.pitfalls || []).join('\n'), 3);
@@ -427,16 +451,39 @@ function articleForm(a) {
       sourceDate: sourceDate.value,
       tags: tagBoxes.map((l) => l.querySelector('input')).filter((b) => b.checked).map((b) => b.value),
       summary3: sum.map((i) => i.value.trim()),
-      what: blocks(what.value).map((b) => lines(b).join(' ')),
-      why: blocks(why.value).map((b) => lines(b).join(' ')),
-      core: [...coreWrap.children].map((b) => b._get()),
-      judgment: lines(use.value).length + lines(avoid.value).length ? { use: lines(use.value), avoid: lines(avoid.value) } : null,
-      pitfalls: lines(pitfalls.value).length ? lines(pitfalls.value) : null,
       sources: lines(sources.value).map((l) => {
         const i = l.lastIndexOf('|');
         return i > 0 ? { title: l.slice(0, i).trim(), url: l.slice(i + 1).trim() } : { title: l, url: l };
       }),
     };
+    if (isInsight) {
+      Object.assign(body, {
+        what: blocks(what.value).map((b) => lines(b).join(' ')),
+        why: blocks(why.value).map((b) => lines(b).join(' ')),
+        core: [...coreWrap.children].map((b) => b._get()),
+        judgment: lines(use.value).length + lines(avoid.value).length ? { use: lines(use.value), avoid: lines(avoid.value) } : null,
+        pitfalls: lines(pitfalls.value).length ? lines(pitfalls.value) : null,
+      });
+    } else {
+      let parsed;
+      try {
+        parsed = JSON.parse(typeJson.value);
+      } catch (e) {
+        err.hidden = false;
+        err.textContent = `저장하지 못했습니다: 본문 JSON을 읽을 수 없습니다 (${e.message})`;
+        return;
+      }
+      const unknown = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed).filter((k) => !jsonFields.includes(k)) : null;
+      if (!unknown || unknown.length) {
+        err.hidden = false;
+        err.textContent = unknown
+          ? `저장하지 못했습니다: 이 유형에 없는 섹션 ${unknown.map((k) => `"${k}"`).join(', ')} — 쓸 수 있는 섹션: ${jsonFields.join(', ')}`
+          : '저장하지 못했습니다: 본문 JSON은 { "섹션": … } 형태의 객체여야 합니다.';
+        return;
+      }
+      // a section removed from the JSON is removed from the article (only optional ones may be; the server checks)
+      for (const k of jsonFields) body[k] = Object.prototype.hasOwnProperty.call(parsed, k) ? parsed[k] : null;
+    }
     try {
       await api(`articles/${encodeURIComponent(a.id)}`, { method: 'PUT', body });
       notice = { ok: true, text: '글을 저장했습니다. 공개 사이트에는 [수정] → [완료] 때 반영됩니다.' };
@@ -450,18 +497,24 @@ function articleForm(a) {
 
   return el('form', { className: 'admin-form', 'data-testid': 'article-form', onSubmit: (e) => { e.preventDefault(); save(); } },
     el('h1', { className: 'learn-title' }, '글 수정'),
+    el('p', { className: 'form-hint' }, `${catalog.ai.labels.type}: ${typeInfo(catalog.ai, type).label}`),
     err,
     field('제목', title),
     el('div', { className: 'form-field' }, el('span', { className: 'form-label' }, '주제 태그'), el('div', { className: 'form-tags' }, tagBoxes)),
     field('원문 날짜', sourceDate),
     el('div', { className: 'form-field' }, el('span', { className: 'form-label' }, S.summary), ...sum),
-    field(S.what, what, '문단은 빈 줄로 나눕니다.'),
-    field(S.why, why, '문단은 빈 줄로 나눕니다.'),
-    el('div', { className: 'form-field' }, el('span', { className: 'form-label' }, S.core), el('span', { className: 'form-hint' }, '문단은 빈 줄로, 항목은 "- "로 시작합니다.'), coreWrap,
-      el('button', { type: 'button', className: 'btn btn-sm btn-secondary', onClick: () => addCore() }, '소제목 추가')),
-    field(`${S.judgment} — ${S.use}`, use, '한 줄에 하나. 원문에 근거가 없으면 비워 두면 섹션이 빠집니다.'),
-    field(`${S.judgment} — ${S.avoid}`, avoid, '한 줄에 하나.'),
-    field(S.pitfalls, pitfalls, '한 줄에 하나. 비우면 섹션이 빠집니다.'),
+    ...(isInsight ? [
+      field(S.what, what, '문단은 빈 줄로 나눕니다.'),
+      field(S.why, why, '문단은 빈 줄로 나눕니다.'),
+      el('div', { className: 'form-field' }, el('span', { className: 'form-label' }, S.core), el('span', { className: 'form-hint' }, '문단은 빈 줄로, 항목은 "- "로 시작합니다.'), coreWrap,
+        el('button', { type: 'button', className: 'btn btn-sm btn-secondary', onClick: () => addCore() }, '소제목 추가')),
+      field(`${S.judgment} — ${S.use}`, use, '한 줄에 하나. 원문에 근거가 없으면 비워 두면 섹션이 빠집니다.'),
+      field(`${S.judgment} — ${S.avoid}`, avoid, '한 줄에 하나.'),
+      field(S.pitfalls, pitfalls, '한 줄에 하나. 비우면 섹션이 빠집니다.'),
+    ] : [
+      field(`${typeInfo(catalog.ai, type).label} 본문 (JSON)`, typeJson,
+        `섹션: ${typeInfo(catalog.ai, type).sections.filter((k) => !['summary', 'sources', 'related'].includes(k)).map((k) => `${k}=${S[k]}`).join(', ')}. 선택 섹션은 키를 지우면 빠집니다. 명령(code)·프롬프트는 공식 문서·README에 있는 것만 둡니다.`),
+    ]),
     field(S.sources, sources, '"제목 | https://주소" 한 줄에 하나. 첫 줄이 카드 아래 원문 링크입니다.'),
     el('div', { className: 'sheet-actions' },
       el('a', { href: `#/article/${encodeURIComponent(a.id)}`, className: 'btn btn-secondary' }, '취소'),

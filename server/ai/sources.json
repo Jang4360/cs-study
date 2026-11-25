@@ -1,28 +1,53 @@
 {
-  "_doc": "AI 인사이트 수집 소스 (docs/intent/ai-insights.md '소스'). role: tool=도구 변경, method=실전가 방법론, buzz=화제성(후보만 올리고 근거는 원문 링크), case=사례. type: feed | page-links(목록 페이지의 링크를 어제와 비교) | page-sections(날짜 소제목을 어제와 비교). 봇 차단(403 등)은 우회하지 않는다.",
+  "_doc": "AI 인사이트 수집 소스 (docs/intent/ai-insights-sources-formats.md 1절, A~F). role: feature=공식 기능·릴리스, launch=공식 발표·플러그인·새 저장소, tool=새 오픈소스·새 AI 제품, method=방법론. type: feed | page-links(목록 페이지 링크를 어제와 비교) | dated-sections(날짜 소제목을 어제와 비교) | github-repos | github-search | github-trending | readme-links(README 링크를 어제와 비교). defaultType: 후보의 기본 글 유형(guide|features|compare|insight, 요약 단계에서 AI가 바꿀 수 있다). bundle: 같은 bundle의 feature 항목 2개 이상은 '신기능 정리' 후보 하나로 묶는다. 봇 차단(403 등)은 우회하지 않는다.",
   "userAgent": "cs-study-insights-batch/1.0 (+daily, one request per source)",
   "maxAgeDays": 3,
   "topN": 5,
-  "topicKeywords": ["Claude", "Anthropic", "Codex", "OpenAI", "Gemini", "agent", "agents", "agentic", "에이전트", "LLM", "MCP", "coding agent", "AI 코딩", "생성형", "AX", "AI 전환", "Copilot", "Cursor", "프롬프트", "RAG"],
-  "roleWeights": { "tool": 3, "case": 3, "method": 2, "buzz": 1 },
+  "poolExtra": 3,
+  "bundleMax": 8,
+  "bundles": {
+    "claude": { "label": "Claude" },
+    "codex": { "label": "Codex·ChatGPT" },
+    "gemini": { "label": "Gemini" }
+  },
+  "topicKeywords": ["Claude", "Anthropic", "Codex", "OpenAI", "ChatGPT", "Gemini", "GPT", "AI", "agent", "agents", "agentic", "에이전트", "LLM", "MCP", "skill", "skills", "plugin", "Copilot", "Cursor", "프롬프트", "RAG", "model", "모델", "인공지능"],
+  "roleWeights": { "feature": 3, "launch": 3, "tool": 2.5, "method": 2 },
+  "alwaysRoles": ["feature", "launch"],
   "excludeHosts": ["youtube.com", "youtu.be", "x.com", "twitter.com", "yozm.wishket.com", "news.ycombinator.com", "news.hada.io"],
-  "_excludeHosts": "intent 제외 소스(유튜브·X·요즘IT)가 HN·GeekNews를 거쳐 들어오지 않게 막는다. HN 자체 글(Ask HN 등)과 GeekNews 토픽 페이지는 1차 근거가 아니라서 뺀다.",
+  "_excludeHosts": "intent 제외 소스(유튜브·X·요즘IT)가 Show HN·GeekNews를 거쳐 들어오지 않게 막는다. HN·GeekNews 자체 글은 1차 근거가 아니라서 뺀다.",
   "sources": [
-    { "id": "claude-code-releases", "name": "Claude Code 릴리스", "role": "tool", "type": "feed", "url": "https://github.com/anthropics/claude-code/releases.atom", "titlePrefix": "Claude Code" },
-    { "id": "codex-releases", "name": "OpenAI Codex 릴리스", "role": "tool", "type": "feed", "url": "https://github.com/openai/codex/releases.atom", "titlePrefix": "Codex CLI", "exclude": ["alpha", "-rc"] },
-    { "id": "gemini-cli-releases", "name": "Gemini CLI 릴리스", "role": "tool", "type": "feed", "url": "https://github.com/google-gemini/gemini-cli/releases.atom", "titlePrefix": "Gemini CLI", "exclude": ["nightly", "preview"] },
-    { "id": "gemini-api-changelog", "name": "Gemini API changelog", "role": "tool", "type": "page-sections", "url": "https://ai.google.dev/gemini-api/docs/changelog", "label": "Gemini API changelog" },
-    { "id": "anthropic-engineering", "name": "Anthropic Engineering", "role": "tool", "type": "page-links", "url": "https://www.anthropic.com/engineering", "pathPattern": "^/(engineering|research)/[A-Za-z0-9-]+$" },
-    { "id": "openai-news", "name": "OpenAI 뉴스", "role": "tool", "type": "feed", "url": "https://openai.com/news/rss.xml", "include": ["Codex", "agent", "Agents", "ChatGPT", "API", "GPT", "developer", "enterprise", "customer"], "roleByUrl": [{ "pattern": "/customer-stories/", "role": "case", "name": "OpenAI 고객 사례" }] },
-    { "id": "simon-willison", "name": "Simon Willison", "role": "method", "type": "feed", "url": "https://simonwillison.net/atom/everything/", "include": ["Claude", "Anthropic", "Codex", "OpenAI", "Gemini", "agent", "LLM", "MCP", "coding"] },
-    { "id": "latent-space", "name": "Latent Space", "role": "method", "type": "feed", "url": "https://www.latent.space/feed" },
-    { "id": "hacker-news", "name": "Hacker News", "role": "buzz", "type": "feed", "url": "https://hnrss.org/frontpage", "include": ["Claude", "Anthropic", "Codex", "Gemini", "agent", "agents", "LLM", "OpenAI", "MCP"], "includeTitleOnly": true, "primary": "link" },
-    { "id": "geeknews", "name": "GeekNews", "role": "buzz", "type": "feed", "url": "https://news.hada.io/rss/news", "include": ["Claude", "Codex", "Gemini", "에이전트", "agent", "LLM", "OpenAI", "MCP", "Anthropic"], "includeTitleOnly": true, "primary": "external-in-content", "ownHosts": ["hada.io"] },
-    { "id": "geeknews-weekly", "name": "GeekNews Weekly", "role": "buzz", "type": "page-links", "url": "https://news.hada.io/weekly", "enabled": false, "note": "2026-11-25 확인: /weekly 와 토픽 페이지가 자동 접속에 403(차단 경고)을 돌려준다. 봇 차단을 우회하지 않는다는 원칙에 따라 끔. GeekNews 최신 RSS만 쓴다." },
-    { "id": "claude-customers", "name": "Claude 고객 사례", "role": "case", "type": "page-links", "url": "https://claude.com/customers", "pathPattern": "^/customers/[a-z0-9-]+$" },
-    { "id": "toss-tech", "name": "토스", "role": "case", "type": "feed", "url": "https://toss.tech/rss.xml", "include": ["AI", "LLM", "에이전트", "Agent", "Claude", "GPT", "Gemini", "Codex", "생성형", "MCP", "RAG", "프롬프트", "AX", "Copilot", "Cursor"] },
-    { "id": "ly-techblog-ko", "name": "LY Corporation", "role": "case", "type": "feed", "url": "https://techblog.lycorp.co.jp/ko/feed/index.xml", "include": ["AI", "LLM", "에이전트", "Agent", "Claude", "GPT", "Gemini", "Codex", "생성형", "MCP", "RAG", "프롬프트", "AX", "Copilot", "Cursor"] },
-    { "id": "naver-d2", "name": "NAVER D2", "role": "case", "type": "feed", "url": "https://d2.naver.com/d2.atom", "include": ["AI", "LLM", "에이전트", "Agent", "Claude", "GPT", "Gemini", "Codex", "생성형", "MCP", "RAG", "프롬프트", "AX", "Copilot", "Cursor"] },
-    { "id": "banksalad", "name": "뱅크샐러드", "role": "case", "type": "feed", "url": "https://blog.banksalad.com/rss.xml", "include": ["AI", "LLM", "에이전트", "Agent", "Claude", "GPT", "Gemini", "Codex", "생성형", "MCP", "RAG", "프롬프트", "AX", "Copilot", "Cursor"], "exclude": ["채용", "모집", "hiring", "Hiring", "합류"] }
+    { "id": "claude-help-release-notes", "group": "A", "name": "Claude 도움말 센터 릴리스 노트", "role": "feature", "type": "dated-sections", "url": "https://support.claude.com/en/articles/12138966-release-notes", "label": "Claude 릴리스 노트", "bundle": "claude", "defaultType": "features", "maxAgeDays": 7 },
+    { "id": "claude-code-releases", "group": "A", "name": "Claude Code 릴리스", "role": "feature", "type": "feed", "url": "https://github.com/anthropics/claude-code/releases.atom", "titlePrefix": "Claude Code", "bundle": "claude", "defaultType": "features", "maxAgeDays": 7 },
+    { "id": "claude-code-changelog", "group": "A", "name": "Claude Code changelog 문서", "role": "feature", "type": "dated-sections", "url": "https://code.claude.com/docs/en/changelog", "enabled": false, "note": "CHANGELOG.md에서 만든 페이지라 claude-code-releases(같은 내용)와 겹친다. 릴리스 피드로 수집한다." },
+    { "id": "claude-platform-release-notes", "group": "A", "name": "Claude Platform 릴리스 노트", "role": "feature", "type": "dated-sections", "url": "https://platform.claude.com/docs/en/release-notes/overview", "fetchUrl": "https://platform.claude.com/docs/en/release-notes/overview.md", "markdown": true, "label": "Claude Platform 릴리스 노트", "bundle": "claude", "defaultType": "features", "maxAgeDays": 7 },
+    { "id": "claude-blog", "group": "A", "name": "claude.com 블로그", "role": "launch", "type": "page-links", "url": "https://claude.com/resources/articles", "pathPattern": "^/resources/articles/[A-Za-z0-9-]+$", "defaultType": "guide", "_url": "https://www.claude.com/blog 이 이 주소로 넘어간다" },
+    { "id": "anthropic-news", "group": "A", "name": "Anthropic 뉴스룸", "role": "launch", "type": "page-links", "url": "https://www.anthropic.com/news", "pathPattern": "^/(news/[A-Za-z0-9-]+|claude-[a-z0-9-]+)$", "defaultType": "insight" },
+    { "id": "claude-plugins", "group": "A", "name": "Claude 플러그인 마켓", "role": "launch", "type": "page-links", "url": "https://claude.com/marketplace/plugins", "pathPattern": "^/marketplace/plugins/[A-Za-z0-9-]+$", "defaultType": "guide", "_url": "https://claude.com/plugins 가 이 주소로 넘어간다" },
+    { "id": "anthropic-new-repos", "group": "A", "name": "Anthropic GitHub 새 저장소", "role": "launch", "type": "github-repos", "url": "https://api.github.com/orgs/anthropics/repos?sort=created&direction=desc&per_page=30", "defaultType": "guide", "maxAgeDays": 7 },
+
+    { "id": "codex-changelog", "group": "B", "name": "ChatGPT & Codex changelog", "role": "feature", "type": "feed", "url": "https://developers.openai.com/codex/changelog/rss.xml", "maxBytes": 16777216, "keepHash": true, "exclude": ["Codex CLI Release"], "bundle": "codex", "defaultType": "features", "maxAgeDays": 7, "_doc": "페이지(https://developers.openai.com/codex/changelog)가 내는 RSS. CLI 릴리스 항목은 codex-releases와 겹쳐 뺀다." },
+    { "id": "codex-releases", "group": "B", "name": "OpenAI Codex 릴리스", "role": "feature", "type": "feed", "url": "https://github.com/openai/codex/releases.atom", "titlePrefix": "Codex CLI", "exclude": ["alpha", "-rc"], "bundle": "codex", "defaultType": "features", "maxAgeDays": 7 },
+    { "id": "openai-news", "group": "B", "name": "OpenAI 뉴스", "role": "launch", "type": "feed", "url": "https://openai.com/news/rss.xml", "maxBytes": 8388608, "include": ["Codex", "ChatGPT", "GPT", "agent", "Agents", "API", "developer", "Introducing", "launch", "available", "app", "model"], "includeTitleOnly": true, "exclude": ["customer-stories"], "excludeCategories": ["Story", "Customer Stories"], "defaultType": "insight", "_doc": "제품 발표 위주: 제목 키워드로 거르고 고객 사례(주소 customer-stories, 분류 Story)는 뺀다." },
+    { "id": "openai-new-repos", "group": "B", "name": "OpenAI GitHub 새 저장소", "role": "launch", "type": "github-repos", "url": "https://api.github.com/orgs/openai/repos?sort=created&direction=desc&per_page=30", "defaultType": "guide", "maxAgeDays": 7 },
+
+    { "id": "gemini-cli-releases", "group": "C", "name": "Gemini CLI 릴리스", "role": "feature", "type": "feed", "url": "https://github.com/google-gemini/gemini-cli/releases.atom", "titlePrefix": "Gemini CLI", "exclude": ["nightly", "preview"], "bundle": "gemini", "defaultType": "features", "maxAgeDays": 7 },
+    { "id": "gemini-app-release-notes", "group": "C", "name": "Gemini 앱 업데이트", "role": "feature", "type": "dated-sections", "url": "https://gemini.google/release-notes/", "label": "Gemini 앱 업데이트", "bundle": "gemini", "defaultType": "features", "maxAgeDays": 7 },
+    { "id": "google-blog-developers", "group": "C", "name": "Google 블로그 Developer tools", "role": "launch", "type": "feed", "url": "https://blog.google/technology/developers/rss/", "defaultType": "guide" },
+    { "id": "google-developers-blog", "group": "C", "name": "Google Developers Blog", "role": "launch", "type": "feed", "url": "https://developers.googleblog.com/feeds/posts/default", "diff": true, "include": ["Gemini", "AI", "agent", "Agent", "agents", "model", "LLM", "MCP"], "defaultType": "guide", "_doc": "항목에 날짜가 없어 어제 목록과 비교한다." },
+
+    { "id": "github-search-new", "group": "D", "name": "GitHub 새 저장소(검색)", "role": "tool", "type": "github-search", "queries": ["claude code", "codex", "agent skill", "mcp server"], "url": "https://api.github.com/search/repositories?q={q}+in:name,description+created:>{since}&sort=stars&order=desc&per_page=15", "windowDays": 14, "minStars": 50, "maxAgeDays": 14, "defaultType": "guide", "_doc": "최근 2주 안에 생기고 별이 빠르게 는 저장소. 비로그인 API(시간당 60회, 검색 분당 10회)라 하루 1회 배치엔 충분하다. 잡음은 요약·선별 단계에서 거른다." },
+    { "id": "github-trending", "group": "D", "name": "GitHub Trending", "role": "tool", "type": "github-trending", "url": "https://github.com/trending?since=daily", "defaultType": "guide" },
+    { "id": "awesome-mcp-servers", "group": "D", "name": "awesome-mcp-servers 새 항목", "role": "tool", "type": "feed", "url": "https://github.com/punkpeye/awesome-mcp-servers/commits/main.atom", "titlePattern": "^\\s*(Add .+?)\\s*$", "primaryPattern": { "regex": "\\(([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\\)", "template": "https://github.com/$1" }, "defaultType": "guide", "_doc": "본문에 \"Add …\" 줄이 있는 커밋만. 그 줄의 마지막 (owner/repo)를 1차 근거(저장소)로 쓰고, 없으면 버린다." },
+    { "id": "awesome-claude-code", "group": "D", "name": "awesome-claude-code 새 항목", "role": "tool", "type": "readme-links", "url": "https://github.com/hesreallyhim/awesome-claude-code", "fetchUrl": "https://raw.githubusercontent.com/hesreallyhim/awesome-claude-code/main/README.md", "defaultType": "guide", "_doc": "커밋 피드는 자동 갱신 커밋이 많아 README의 저장소 링크를 어제와 비교한다." },
+    { "id": "show-hn", "group": "D", "name": "Show HN", "role": "tool", "type": "feed", "url": "https://hnrss.org/show", "include": ["AI", "LLM", "agent", "agents", "Claude", "Codex", "GPT", "Gemini", "MCP", "skill", "RAG", "model", "prompt", "Copilot", "Cursor"], "includeTitleOnly": true, "defaultType": "guide" },
+    { "id": "geeknews", "group": "D", "name": "GeekNews", "role": "tool", "type": "feed", "url": "https://news.hada.io/rss/news", "include": ["AI", "LLM", "에이전트", "agent", "Claude", "Codex", "GPT", "Gemini", "MCP", "스킬", "오픈소스", "Show GN", "모델"], "includeTitleOnly": true, "primary": "external-in-content", "ownHosts": ["hada.io"], "defaultType": "guide" },
+    { "id": "geeknews-show", "group": "D", "name": "GeekNews Show", "role": "tool", "type": "page-links", "url": "https://news.hada.io/show", "enabled": false, "note": "2026-11-25 확인: 자동 접속에 403(차단). 봇 차단을 우회하지 않는다는 원칙에 따라 끔. Show GN 글은 GeekNews 최신 RSS로 들어온다." },
+
+    { "id": "product-hunt", "group": "E", "name": "Product Hunt", "role": "tool", "type": "feed", "url": "https://www.producthunt.com/feed", "include": ["AI", "agent", "agents", "Claude", "Codex", "GPT", "LLM", "MCP", "Gemini", "copilot", "assistant", "automation", "prompt"], "defaultType": "guide", "_doc": "AI 제품만 거른다(제목·소개 키워드)." },
+
+    { "id": "anthropic-engineering", "group": "F", "name": "Anthropic Engineering", "role": "method", "type": "page-links", "url": "https://www.anthropic.com/engineering", "pathPattern": "^/(engineering|research)/[A-Za-z0-9-]+$", "always": true, "defaultType": "insight", "_always": "AI 전용 블로그라 제목에 키워드가 없어도 후보에 올린다(목록 페이지는 제목만 있어 주제어 검사에서 빠지던 문제)." },
+    { "id": "simon-willison", "group": "F", "name": "Simon Willison", "role": "method", "type": "feed", "url": "https://simonwillison.net/atom/everything/", "include": ["Claude", "Anthropic", "Codex", "OpenAI", "Gemini", "agent", "LLM", "MCP", "coding", "skill"], "defaultType": "insight" },
+    { "id": "latent-space", "group": "F", "name": "Latent Space", "role": "method", "type": "feed", "url": "https://www.latent.space/feed", "always": true, "defaultType": "insight" },
+    { "id": "langchain-blog", "group": "F", "name": "LangChain 블로그", "role": "method", "type": "feed", "url": "https://blog.langchain.com/rss.xml", "always": true, "defaultType": "insight" }
   ]
 }

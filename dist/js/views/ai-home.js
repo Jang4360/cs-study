@@ -6,9 +6,18 @@
 import { loadInsightIndex } from '../content.js';
 import { el, clear } from '../ui/dom.js';
 
+/** Article type (catalog.ai.types); articles made before types existed count as 'insight'. */
+export function typeInfo(ai, type) {
+  const types = ai.types || [];
+  return types.find((t) => t.id === (type || 'insight')) || types.find((t) => t.id === 'insight') || { id: 'insight', label: '', sections: [] };
+}
+
 export function insightMetaRow(item, ai, { showDate = true } = {}) {
+  const info = typeInfo(ai, item.type);
   return el('div', { className: 'insight-meta-row' },
     el('span', { className: 'insight-tags' },
+      el('span', { className: 'insight-type-tag', 'data-testid': 'insight-type', 'data-type': info.id },
+        el('span', { className: 'sr-only' }, `${ai.labels.type} `), info.label),
       (item.tags || []).map((t) => el('span', { className: 'meta-tag insight-tag' }, t)),
     ),
     showDate && el('span', { className: 'insight-date' },

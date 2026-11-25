@@ -105,3 +105,10 @@ textarea.form-input { resize: vertical; }
 .form-core-block { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: var(--radius-sm); border: 1px solid var(--line); }
 .form-core-block legend { font-size: 0.8125rem; color: var(--fg-3); padding: 0 4px; }
 .form-core-block .btn { align-self: flex-start; }
+/* candidate type tag + dropdown (docs/intent/ai-insights-sources-formats.md) */
+.cand-type-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 6px; }
+.cand-type-label { display: inline-flex; align-items: center; gap: 6px; }
+.cand-type-select { min-height: 32px; padding: 2px 8px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); font: inherit; font-size: 0.875rem; }
+.cand-source-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cand-source-list a { overflow-wrap: anywhere; }
+.form-json { font-family: var(--font-mono); font-size: 0.8125rem; }
